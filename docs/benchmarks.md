@@ -1,6 +1,6 @@
 # Benchmark and regression harness
 
-`elf2tdg-bench` runs the normal analysis library over a declarative suite of
+`cfgtime-bench` runs the normal analysis library over a declarative suite of
 ELF/profile cases and produces a JSON report plus a Markdown summary. It is
 intended for three jobs:
 
@@ -16,7 +16,7 @@ is a local regression and precision report, not an OTAWA validation claim.
 ## Running
 
 ```sh
-cargo run --bin elf2tdg-bench -- \
+cargo run --bin cfgtime-bench -- \
   --suite benchmarks/suite.toml \
   --json target/benchmarks/report.json \
   --markdown target/benchmarks/report.md
@@ -32,17 +32,17 @@ The Markdown report is also printed to stdout. Useful options:
 
 ```toml
 schema_version = 1
-description = "Local embedded ELF regression suite"
+description = "Local Rust no_std ELF regression and path-analysis precision suite"
 
 [[case]]
-id = "cortex-m0-isr"
-elf = "../examples/cortex-m0-isr/artifacts/cortex-m0-isr.elf"
-profile = "profiles/cortex-m0-benchmark.toml"
+id = "rust-baremetal-riscv64"
+elf = "../tests/fixtures/rust_baremetal/firmware.elf"
+profile = "profiles/riscv64-benchmark.toml"
 analyses = ["longest-path", "ipet"]
-# cpu = "cortex-m0"              # optional explicit CPU override
-# frequency_hz = 48_000_000     # optional CLI-equivalent frequency
-# flowfacts = ["loops.ff"]      # optional F4/FFX files
-# require_safe = false          # optional safe-gate run
+# cpu = "riscv64-bounded"        # optional explicit CPU override
+# frequency_hz = 100_000_000     # optional CLI-equivalent frequency
+# flowfacts = ["loops.ff"]       # optional F4/FFX files
+# require_safe = false           # optional safe-gate run
 ```
 
 Paths are resolved relative to the suite file. If `analyses` is omitted, both
@@ -101,9 +101,9 @@ and load.
 
 | Case | ELF | Profile | Purpose |
 |---|---|---|---|
-| `cortex-m0-isr` | `examples/cortex-m0-isr` | `benchmarks/profiles/cortex-m0-benchmark.toml` | deterministic M0 longest-path/IPET comparison |
-| `cortex-m0-fixture` | `tests/fixtures/cortex_m0/firmware.elf` | same | small regression fixture |
-| `rust-concurrency-full-stack` | `examples/rust-concurrency` | `examples/profiles/cortex-m4-full-stack.toml` | IPET with cache/pipeline state products, branch fallbacks and state-aware region summaries |
+| `rust-baremetal-riscv64` | `tests/fixtures/rust_baremetal/firmware.elf` | `benchmarks/profiles/riscv64-benchmark.toml` | deterministic RV64 bounded longest-path/IPET regression |
+| `aarch64-baremetal-isr` | `examples/aarch64-baremetal-isr` | `benchmarks/profiles/aarch64-benchmark.toml` | bounded AArch64 exception/ISR longest-path/IPET regression |
+| `rust-concurrency-full-stack` | `examples/rust-concurrency` | `examples/profiles/riscv32-full-stack.toml` | RV32 Embassy IPET with cache/pipeline/branch state products and state-aware region summaries |
 
 The benchmark profiles are deliberately separate from board-validation
 profiles. They are not evidence that a real board matches the timing values.

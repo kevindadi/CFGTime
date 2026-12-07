@@ -6,8 +6,6 @@ whether `--require-safe` accepts the result.
 
 | Model | Selection | Determinism | Notes |
 |---|---|---|---|
-| Cortex-M0/M0+/M3/M4/M33 | auto-detected from ARM attributes | `bounded` | table-based instruction/block costs |
-| Cortex-M7 | `--cpu cortex-m7` or ARM attributes | `statistical` | branch prediction, caches and dual-issue are not modeled |
 | generic RV32/RV64 | auto-detected | `statistical` | generic in-order throughput table |
 | bounded RV32/RV64 | `--cpu riscv32-bounded` / `riscv64-bounded` | `bounded` | additive upper bounds for an abstract single-issue in-order core |
 | generic AArch64 | `--cpu aarch64` | `statistical` | out-of-order throughput table |
@@ -57,7 +55,7 @@ The table version is `0.3.0-bounded`. The model records these assumptions in
 Example:
 
 ```sh
-elf2tdg firmware.elf --cpu aarch64-bounded --freq 1.5GHz \
+cfgtime firmware.elf --cpu aarch64-bounded --freq 1.5GHz \
   --board-profile board.toml --path-analysis ipet --require-safe \
   --flowfacts loops.ff --format json --output wcet.json
 ```
@@ -82,8 +80,9 @@ still outside the model. `--require-safe` rejects cache profiles with
 `invalidate_on_call = false`, unresolved data-cache addresses and data-memory
 unmapped accesses because those make the local cost optimistic.
 
-The board-profile `[pipeline]` model supports Cortex-M4 and the generic/bounded
-AArch64/RISC-V models. It remains `statistical`: local block schedules assume
+The board-profile `[pipeline]` model supports the generic and bounded
+AArch64/RISC-V models (`riscv32`, `riscv64`, `riscv32-bounded`,
+`riscv64-bounded`, `aarch64`, `aarch64-bounded`). It remains `statistical`: local block schedules assume
 ready registers/resources at entry, while IPET builds a per-function table of
 reachable pipeline entry states and charges the state-dependent block cost
 through its state product. Call-return edges reset the modeled state, and
@@ -112,6 +111,6 @@ data-memory miss penalties.
 
 - Generic RISC-V is auto-selected for convenience. Use the `-bounded` variant
   when you need a bound for a documented in-order core.
-- Generic AArch64 and x86-64 are statistical and rejected by `--require-safe`.
-- Cortex-M7 is currently statistical; use a Cortex-M4/M33 model only when the
-  target actually matches.
+- Generic AArch64 and x86-64 are statistical and rejected by `--require-safe`;
+  use `aarch64-bounded` together with board memory regions when you need an
+  additive upper bound on AArch64.

@@ -4,7 +4,7 @@
 Mermaid exporters, but in a form intended to be read and diffed directly:
 
 ```sh
-cargo run -p elf2tdg -- firmware.elf --view cfg --format text \
+cargo run -p cfgtime -- firmware.elf --view cfg --format text \
     --function main --output main-report.txt
 ```
 
@@ -12,8 +12,8 @@ With a board profile that enables WCET analysis, the report also carries the
 per-function and per-root worst-case cycles:
 
 ```sh
-cargo run -p elf2tdg -- firmware.elf --view cfg --format text \
-    --board-profile examples/profiles/cortex-m7-wcet.toml \
+cargo run -p cfgtime -- firmware.elf --view cfg --format text \
+    --board-profile examples/profiles/riscv32-wcet.toml \
     --function sensor_task --output sensor-task.txt
 ```
 
@@ -58,28 +58,28 @@ The report is deterministic and uses plain text only.
 function main
 -------------
 
-id               fn:0x8000138
-address          0x8000138 (14 bytes)
+id               fn:0x20000138
+address          0x20000138 (16 bytes)
 section          .text
-source           main.c:26:16
-language         c
+source           main.rs:26:16
+language         rust
 kind             normal
 noreturn         control-flow
-entry            bb:0x8000138
+entry            bb:0x20000138
 blocks           3
 edges            3
 call sites       2
-wcet             partial, 42.0 cycle(s), 250.0 ns (incomplete-call-or-control-flow-model)
-wcet path        bb:0x8000138 -> bb:0x800013e
+wcet             partial, 42.0 cycle(s), 420.0 ns (incomplete-call-or-control-flow-model)
+wcet path        bb:0x20000138 -> bb:0x20000140
 
-  block bb:0x8000138  0x8000138  6B  cycles 4..8  terminator=call
+  block bb:0x20000138  0x20000138  8B  cycles 4..8  terminator=call
     instructions:
-      0x8000138  2B  push {r4, lr}  [main.c:26:16]
-      0x800013a  4B  bl #0x8000120  [call]  [main.c:27:5]
+      0x20000138  4B  addi sp, sp, -16  [main.rs:26:16]
+      0x2000013c  4B  jal ra, #0x20000120  [call]  [main.rs:27:5]
     calls:
-      @0x800013a -> sensor_task  [direct]
+      @0x2000013c -> sensor_task  [direct]
     edges:
-      -> bb:0x800013e call-return  @0x800013a
+      -> bb:0x20000140 call-return  @0x2000013c
 ```
 
 `--no-cfg-instructions` keeps block, edge, call and WCET information but

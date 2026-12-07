@@ -1,7 +1,15 @@
-# elf2tdg
+# CFGTime
 
-CFG-first static analysis for embedded real-time ELF images. The target input is a linked ELF produced by Rust, C or C++ toolchains;
-the target output is a versioned JSON graph plus human-readable diagrams.
+CFG-first static analysis for **Rust `#![no_std]` embedded real-time ELF
+images** (`https://github.com/kevindadi/CFGTime`).
+
+> [!NOTE]
+> **Focused scope:** CFGTime prioritizes linked **Rust `#![no_std]` ELF
+> binaries** (bare-metal firmware and `no_std` embedded concurrency frameworks
+> such as `embassy-executor`, `embassy-sync`, `rtic`, `critical-section`, and
+> `spin`) across **RISC-V 32/64 (`riscv32`, `riscv64`)**, **AArch64
+> (`aarch64`)**, and **x86-64 (`x86-64`)**. C/C++ ELF support is not actively
+> advanced unless contributed via community PRs.
 
 The analyzer keeps an explicit per-function **control-flow graph** (`FunctionCfg`,
 backed by `petgraph::StableDiGraph`) between the ELF and the CFG. Basic blocks,
@@ -17,38 +25,35 @@ memory, branch-prediction and WCET analyses are implemented.
 
 Implemented:
 
-- ELF loading via `object`: sections, symbols, entry point, ARM attributes,
-  Cortex-M vector tables, relocation/debug-info flags.
-- Capstone decoding for Thumb/A32, AArch64, RISC-V 32/64 and x86-64.
+- ELF loading via `object`: sections, symbols, entry point, exception/trap
+  vector tables, relocation/debug-info flags.
+- Capstone decoding for RISC-V 32/64, AArch64, and x86-64.
 - Symbol, DWARF-subprogram, entry, vector/trap, init/fini and pointer-seeded
   function discovery, plus recursive-descent basic blocks represented as
-  `FunctionCfg` values in a petgraph `StableDiGraph`. Cortex-M vector tables are recognized both by
-  section name and by their initial-SP/handler pattern when embedded in
-  another allocated section; ARM/AArch64 exception vectors and RISC-V trap
-  vectors provide roots even without calls. Typed intra-function edges, call sites, raw instruction
-  bytes and terminators are retained for the CFG view and downstream consumers.
+  `FunctionCfg` values in a petgraph `StableDiGraph`. AArch64 exception
+  vectors and RISC-V trap vectors provide roots even without calls. Typed
+  intra-function edges, call sites, raw instruction bytes and terminators are
+  retained for the CFG view and downstream consumers.
 - CFG-first analysis metadata: `ProgramCfg` owns execution roots, the
   interprocedural call graph, concurrency call-site annotations
   (spawn/join/await/callback/scope), lock events, diagnostics, image and timing
   metadata. CFG JSON is self-contained and is the primary analysis document.
 - Execution roots for startup, main, ISR, task, callback and pointer entries;
-  ISR roots retain vector and IRQ numbers.
-- Timing models for Cortex-M0/M0+/M3/M4/M7/M33 and generic in-order RV32/RV64:
-  per-block cycles and optional wall-clock time from `--freq`. Opt-in bounded
-  abstract models for AArch64/RISC-V are available with
-  `--cpu aarch64-bounded`, `--cpu riscv32-bounded` or
-  `--cpu riscv64-bounded`. Generic AArch64/x86-64 throughput models
-  (`--cpu aarch64` / `--cpu x86-64`) remain statistical. None are enabled
-  silently. See [docs/timing-models.md](docs/timing-models.md).
+  ISR roots retain vector numbers when available.
+- Timing models for generic in-order RV32/RV64, opt-in bounded abstract models
+  for AArch64/RISC-V (`--cpu aarch64-bounded`, `--cpu riscv32-bounded`,
+  `--cpu riscv64-bounded`), and statistical throughput models for generic
+  AArch64/x86-64 (`--cpu aarch64`, `--cpu x86-64`). Statistical models are not
+  enabled silently. See [docs/timing-models.md](docs/timing-models.md).
 - Optional TOML/JSON board profiles (`--board-profile`, schema v2) supply clock
   domains, memory regions, instruction-cost overrides and optional performance
   models:
-  - Cortex-M4, generic/bounded AArch64 and RISC-V in-order resource/dependency
-    pipeline scheduling with configurable issue width, per-resource unit
-    counts, optional register-file read/write port budgets, data forwarding
-    and block-local store-to-load forwarding, branch penalties, full
-    inter-block pipeline state propagation in the IPET state product and
-    first-order edge-context stalls as fallback;
+  - generic/bounded AArch64 and RISC-V in-order resource/dependency pipeline
+    scheduling with configurable issue width, per-resource unit counts, optional
+    register-file read/write port budgets, data forwarding and block-local
+    store-to-load forwarding, branch penalties, full inter-block pipeline state
+    propagation in the IPET state product and first-order edge-context stalls as
+    fallback;
   - LRU instruction and data caches with per-block hit/miss ranges and
     line-split logical blocks, an optional per-function cache-state product in
     IPET, a full instruction-cache CCG flow model, plus per-line first-miss and
@@ -133,27 +138,24 @@ Implemented:
   and confirmed exclusions are recorded in
   [docs/otawa-parity.md](docs/otawa-parity.md).
 - Versioned CFG JSON plus readable text, DOT and Mermaid renderers.
-- Reproducible benchmark harness (`elf2tdg-bench`) over a declarative ELF/profile
+- Reproducible benchmark harness (`cfgtime-bench`) over a declarative ELF/profile
   suite: longest-path and IPET comparison, cycle results, model/fallback
   selection, wall-clock timing and optional external reference cycles such as
   OTAWA. See [docs/benchmarks.md](docs/benchmarks.md).
 - Compile-time analysis pass plan (`--list-passes`) with explicit pass
   dependencies and soundness labels; no runtime dynamic-library ABI.
-- Runtime rule engine for spawn/join/await on embedded no-std runtimes:
-  - Rust no-std: Embassy (`Spawner::spawn`, task poll) and RTIC;
-    `std::thread`, Rayon, crossbeam, Tokio, async-std and smol are outside the
-    supported Rust profile;
-  - FreeRTOS, Zephyr and ThreadX C APIs;
-  - POSIX pthread, OpenMP, C++ standard-library threading/synchronization
-    (`std::thread`, `std::jthread`, `std::async`, `std::mutex`) and other host
-    runtimes are outside the global no-std profile.
+- Runtime rule engine for spawn/join/await on Rust `#![no_std]` runtimes:
+  - Embassy (`embassy_executor::Spawner::spawn`, task poll, await), RTIC,
+    `critical-section`, `embassy-sync`, and `spin`;
+  - `std::thread`, Rayon, crossbeam, Tokio, async-std, smol, POSIX pthread,
+    OpenMP, and host C++ standard-library runtimes are outside the supported
+    Rust `#![no_std]` profile; C/C++ RTOS rules are not actively advanced
+    without community PRs.
 - Dynamic-ELF PLT synthesis: imported functions get named `plt` nodes and
-  direct call edges, so runtime rules can match `xTaskCreate` and similar
-  embedded RTOS imports instead of folding several PLT stubs into one
-  anonymous function. GLOB_DAT-only imports
-  without a local PLT stub (`malloc`, `free`, `syscall`, ...) become zero-size
-  `external` function nodes, so GOT-indirect calls resolve instead of remaining
-  unresolved.
+  direct call edges instead of folding several PLT stubs into one anonymous
+  function. GLOB_DAT-only imports without a local PLT stub (`malloc`, `free`,
+  `syscall`, ...) become zero-size `external` function nodes, so GOT-indirect
+  calls resolve instead of remaining unresolved.
 - Rust monomorphized future/task types are recovered from symbols, so resolved
   Embassy spawns produce real async-task roots and entries. A task generic
   such as `app::sensor_task` is mapped to the generated
@@ -166,10 +168,10 @@ Implemented:
   linkage names, source call sites, concrete `low`/`high` addresses and depth.
 - Direct and DWARF-inlined lock operations produce typed CFG `locks` events:
   acquire/try-acquire/release, lock/semaphore kind, concrete inline ranges,
-  source call sites and containing context. Supported rules cover FreeRTOS,
-  Zephyr and ThreadX. POSIX pthread, C++ standard-library locks and Rust
-  std/`parking_lot` locks are outside the supported no-std profile. Lock
-  identity/order is not guessed.
+  source call sites and containing context. Supported rules cover Rust `#![no_std]`
+  primitives (`critical-section`, `embassy-sync`, `spin`). POSIX pthread, C++
+  standard-library locks and Rust `std`/`parking_lot` locks are outside the
+  supported `no_std` profile. Lock identity/order is not guessed.
 - When an inlined spawn entry cannot be mapped to a callable symbol, the
   analyzer emits a synthetic zero-size `task-entry` function and a task root,
   so the task stays visible without inventing an address.
@@ -180,18 +182,16 @@ Implemented:
   gap recovers direct calls to known function entries. These edges are
   `low`-confidence and reported with a `heuristic-direct-calls` diagnostic,
   without treating the scan as ground truth.
-- Join annotations use a conservative unique-spawn heuristic for embedded
-  RTOS APIs. Structured Rust thread scopes and host runtime scopes remain
-  vocabulary only in the no-std profile.
-- Bounded spawn-entry recovery for Thumb/A32, x86-64, AArch64 and RISC-V C
-  APIs: literal-pool loads, RIP-relative `lea`/memory loads, `adr`/`adrp` +
-  `add`, `auipc` + `addi`, register copies, immediate adds and simple
-  `movz`/`movk` chains. FreeRTOS `xTaskCreate` has a real Cortex-M fixture.
-- Helper-wrapper forwarding: when a runtime API receives an entry register
-  that came from the wrapper's own argument, call sites of that wrapper are
-  inspected and a unique entry is resolved. Stack spill/reload pairs
-  (`mov [rbp-16], rsi` / `mov rdx, [rbp-16]`) are followed, so `-O0` C wrappers
-  and function pointers stored in memory are covered.
+- Join annotations stay conservative in the `no_std` profile; structured Rust
+  `std` thread scopes and host runtime scopes remain out of scope.
+- Bounded entry-pointer recovery for RISC-V, AArch64, and x86-64:
+  RIP-relative `lea`/memory loads, `adr`/`adrp` + `add`, `auipc` + `addi`,
+  `lui` + `addi`, register copies, immediate adds, and simple `movz`/`movk`
+  chains.
+- Helper-wrapper forwarding: when a runtime or spawn API receives an entry
+  register that came from the wrapper's own argument, call sites of that wrapper
+  are inspected and a unique entry is resolved. Stack spill/reload pairs are
+  followed, covering function pointers stored through stack slots.
 - Embassy executor task-poll dispatch is expanded into bounded multi-target
   call edges. The analyzer reads the task-header field load and collects
   concrete `TaskStorage<...>::poll`/`poll_exited` values stored to the same
@@ -207,19 +207,14 @@ Implemented:
   caller-argument expressions. Import GOT slots resolve to synthesized PLT
   stubs when one exists. Switch jump tables are expanded into CFG case edges,
   bounded by a preceding comparison when available: x86-64 absolute,
-  base-less indexed and PIE-relative tables, ARM Thumb `tbb`/`tbh`, common
-  AArch64 byte/halfword/word-offset table sequences, ARM A32
-  `ldrls pc, [pc, rN, lsl #2]` absolute-address tables and
-  `addls pc, pc, rN, lsl #2` branch tables, AArch64 absolute-pointer
-  tables, and RISC-V absolute-pointer and table-relative offset tables.
-  Guarded tables may span up to 4096 entries; unguarded scans stay
-  conservative. Indirect jumps that stay in the function become CFG edges;
-  jumps that leave it become `tail: true` call edges.
-  Caller-argument
-  propagation resolves dispatch helpers and static C++ virtual calls when every
-  known caller agrees on one target. These edges carry `direct: false` and
-  medium confidence; ambiguous or dynamic targets remain unresolved with
-  diagnostics.
+  base-less indexed and PIE-relative tables, common AArch64 byte/halfword/word-offset
+  and absolute-pointer tables, and RISC-V absolute-pointer and table-relative
+  offset tables. Guarded tables may span up to 4096 entries; unguarded scans
+  stay conservative. Indirect jumps that stay in the function become CFG edges;
+  jumps that leave it become `tail: true` call edges. Caller-argument
+  propagation resolves dispatch helpers when every known caller agrees on one
+  target. These edges carry `direct: false` and medium confidence; ambiguous or
+  dynamic targets remain unresolved with diagnostics.
 - Indexed function-pointer call tables are expanded into bounded candidate
   sets, covering `call [table + index*scale]`, register loads from an indexed
   table, and RISC-V table-relative call sequences. Table scans use a recovered
@@ -244,8 +239,8 @@ Implemented:
   into adjacent data when symbols are stripped.
 - Stripped-image fallback: when no local code symbols exist, entry/vector
   seeds are supplemented by architecture-aware prologue scanning
-  (`endbr64`/`push rbp; mov rbp,rsp`, `push {...,lr}`, `stp x29,x30`, RISC-V
-  stack adjustment), with a `stripped-heuristic-seeds` diagnostic.
+  (`endbr64`/`push rbp; mov rbp,rsp`, `stp x29,x30`, RISC-V stack adjustment),
+  with a `stripped-heuristic-seeds` diagnostic.
 - DWARF `DW_TAG_subprogram` entries seed functions whose symbol was stripped
   and provide a display name and concrete range. All named code symbols and
   DWARF subprogram entries are system roots, so uncalled static functions and
@@ -255,13 +250,13 @@ Implemented:
   are marked `null_target` instead of being reported as unresolved; when the
   call is unconditional, its dead continuation is removed as well.
 - Noreturn classification covers API terminators (`abort`, `_exit`, panic
-  entry points, C++ termination helpers) and CFG-derived halt loops. Calls to
+  entry points, rust/core termination helpers) and CFG-derived halt loops. Calls to
   noreturn functions get a `noreturn-call` terminator and no `call-return`
   continuation; unreachable continuation blocks are removed, while shared
   return blocks stay reachable from their other predecessors.
-- Callback registration rules emit `callback-bind` CFG edges when the callback
-  argument resolves to a concrete function. Rules cover FreeRTOS timers, Zephyr
-  timer/work initialization and ThreadX timers; callbacks become system roots.
+- Callback registration rules emit `callback-bind` CFG edges when a registered
+  callback argument resolves to a concrete function; callbacks become system
+  roots.
 - Global pointer roots are recovered from init/fini arrays, writable data, GOT
   slots and read-only pointer tables. They seed the default CFG system scope
   and appear in CFG JSON as `pointer_roots`. Code that references a data table
@@ -306,7 +301,7 @@ Implemented:
   analysis plan, including which optional models the board profile enables. By
   default the CFG
   is a multi-root system slice: main/startup, every valid vector-table ISR,
-  ARM/AArch64 exception vectors, RISC-V trap vectors, ELF init/fini entry
+  AArch64 exception vectors, RISC-V trap vectors, ELF init/fini entry
   points, task/async contexts, callback registrations, global function-pointer
   roots, and every function represented by a code symbol or DWARF subprogram.
   Default-handler stubs shared by unused vectors are excluded.
@@ -324,7 +319,7 @@ Implemented:
   annotations are carried in CFG JSON.
 - Typed errors, recoverable diagnostics, resource limits, and fixture tests.
 - Worked, reproducible examples with checked-in ELF, JSON, DOT and SVG output:
-  a no-std Embassy task image, plus a Cortex-M0 ISR/timing image.
+  a RISC-V 32 `no_std` Embassy task image, plus an AArch64 bare-metal ISR image.
 
 Still deferred:
 
@@ -341,11 +336,10 @@ Still deferred:
   deadline feasibility check.
 - General `.await` lowering beyond recognized runtime handle poll functions.
 - Full DWARF type/location coverage beyond the bounded extraction above:
-  location lists, split-DWARF cross-unit references, nested anonymous
-  aggregates, and complete C++ class/vtable reconstruction.
+  location lists, split-DWARF cross-unit references, and nested anonymous
+  aggregates.
 - Name-aware stripped-image recovery beyond prologue and DWARF-subprogram
-  seeding (for example recovery of C++ lambdas and virtual methods without
-  symbols).
+  seeding.
 - Wrapper forwarding through multiple user levels and through values that are
   transformed before the runtime call.
 
@@ -425,7 +419,7 @@ loop's total set working set is larger than the associativity. Aggregate
 conflict bounds additionally allow one miss per loop entry plus accesses to
 other lines in the same set and remain valid when cache analysis falls back.
 Inter-function cache state is not modeled. Pipeline block costs remain
-statistical for Cortex-M4 and for AArch64/RISC-V when `[pipeline]` is enabled.
+statistical for generic/bounded AArch64 and RISC-V when `[pipeline]` is enabled.
 IPET precomputes per-function reachable pipeline entry states and charges the
 state-dependent block cost through its state product, including loop-carried
 resource/register state. Multiple issue slots, per-resource unit counts,
@@ -483,78 +477,86 @@ make fuzz-seed
 make fuzz
 ```
 
-The C fixtures are built with `arm-none-eabi-gcc`:
+The bare-metal firmware fixtures and examples are built as pure Rust `#![no_std]`
+images with `cargo` + bundled `rust-lld`:
 
 ```sh
-make -C tests/fixtures/cortex_m0
-make -C tests/fixtures/cortex_m_spawn
+make fixture              # tests/fixtures/rust_baremetal (riscv64gc-unknown-none-elf)
+make alloc-fixture        # tests/fixtures/rust_alloc_trait (aarch64-unknown-none)
+make static-trait-fixture # tests/fixtures/rust_static_trait (riscv64gc-unknown-none-elf)
 ```
 
-The checked-in Rust example is a `thumbv7em-none-eabi` no-std Embassy ELF; its
-integration test loads that artifact directly. The allocator/trait-object and
-static trait-registry fixtures also target `thumbv7em-none-eabi` and are
-rebuilt with `make alloc-fixture` and `make static-trait-fixture`. Rebuilding
-them requires `rustup target add thumbv7em-none-eabi`. C++ fixtures are
-compiled on demand with `g++`; C fixtures use `gcc`. Tests that build fixtures
-report a skip when the required toolchain is absent.
+Required Rust `no_std` targets for rebuilding fixtures, examples, and running
+the full integration test suite:
+
+```sh
+rustup target add \
+  riscv32imac-unknown-none-elf \
+  riscv64gc-unknown-none-elf \
+  aarch64-unknown-none \
+  x86_64-unknown-none
+```
+
+All integration tests compile `#![no_std]` Rust fixtures cleanly using `rustc`
+and bundled `rust-lld` without requiring a C/C++ compiler.
 
 ## Usage
 
 ```sh
 # Loader-backed ELF layout: colored segments, sections and disassembly
-cargo run -p elf2tdg -- firmware.elf --view elf --output elf-layout.mmd
+cargo run -p cfgtime -- firmware.elf --view elf --output elf-layout.mmd
 
 # Lossless function CFG for one function
-cargo run -p elf2tdg -- firmware.elf --view cfg --format json \
+cargo run -p cfgtime -- firmware.elf --view cfg --format json \
     --function main --output main-cfg.json
 
 # Human-readable CFG/WCET report (sections, blocks, edges, calls, WCET)
-cargo run -p elf2tdg -- firmware.elf --view cfg --format text \
+cargo run -p cfgtime -- firmware.elf --view cfg --format text \
     --function main --output main-report.txt
 
 # The same report with a WCET profile: per-function and per-root cycles
-cargo run -p elf2tdg -- firmware.elf --view cfg --format text \
+cargo run -p cfgtime -- firmware.elf --view cfg --format text \
     --board-profile board.toml --function sensor_task --output sensor-task.txt
 
 # IPET backend: solver status, objective and block execution counts
-cargo run -p elf2tdg -- firmware.elf --view cfg --format text \
+cargo run -p cfgtime -- firmware.elf --view cfg --format text \
     --board-profile board.toml --path-analysis ipet \
     --function sensor_task --output sensor-task-ipet.txt
 
 # External F4 or FFX flow facts (repeat --flowfacts for multiple files)
-cargo run -p elf2tdg -- firmware.elf --view cfg --format json \
+cargo run -p cfgtime -- firmware.elf --view cfg --format json \
     --board-profile board.toml --flowfacts loops.ff --flowfacts extra.ffx \
     --path-analysis ipet --output wcet.json
 
 # Readable graph and compact CFG JSON
-cargo run -p elf2tdg -- firmware.elf --view cfg --format dot \
+cargo run -p cfgtime -- firmware.elf --view cfg --format dot \
     --function main --output main.dot
-cargo run -p elf2tdg -- firmware.elf --view cfg --format json \
+cargo run -p cfgtime -- firmware.elf --view cfg --format json \
     --function main --no-cfg-instructions --output main-blocks.json
 
 # List the compile-time analysis pass plan; add --board-profile to see what it enables
-cargo run -p elf2tdg -- --list-passes
-cargo run -p elf2tdg -- --list-passes --board-profile board.toml
+cargo run -p cfgtime -- --list-passes
+cargo run -p cfgtime -- --list-passes --board-profile board.toml
 
 # Run the local benchmark corpus and write a machine-readable report
-cargo run --bin elf2tdg-bench -- --suite benchmarks/suite.toml \
+cargo run --bin cfgtime-bench -- --suite benchmarks/suite.toml \
     --json target/benchmarks/report.json --markdown target/benchmarks/report.md
 
 # Generate a complete safe-default board profile template (no input ELF needed)
-cargo run -p elf2tdg -- --print-default-profile --cpu cortex-m4 > board.toml
+cargo run -p cfgtime -- --print-default-profile --cpu riscv64-bounded > board.toml
 
 # Default CFG: all async roots (main, startup, ISR vectors, tasks, callbacks)
-cargo run -p elf2tdg -- firmware.elf --view cfg --format json \
+cargo run -p cfgtime -- firmware.elf --view cfg --format json \
     --output system-cfg.json
 
 # Single-root slice for focused analysis
-cargo run -p elf2tdg -- firmware.elf --view cfg --format json \
+cargo run -p cfgtime -- firmware.elf --view cfg --format json \
     --reachable-from main --output main-cfg.json
-cargo run -p elf2tdg -- firmware.elf --view cfg --format json \
+cargo run -p cfgtime -- firmware.elf --view cfg --format json \
     --reachable-from sensor_task --output sensor-task-cfg.json
 
 # Complete image CFG, including functions unreachable from any root
-cargo run -p elf2tdg -- firmware.elf --view cfg --format json \
+cargo run -p cfgtime -- firmware.elf --view cfg --format json \
     --all-functions --output full-cfg.json
 ```
 
@@ -570,7 +572,7 @@ Useful flags:
 
 | Flag | Meaning |
 |---|---|
-| `--cpu cortex-m4` | explicit timing model; Cortex-M and generic RISC-V are auto-detected when omitted. `aarch64`/`x86-64` select statistical generic models; `aarch64-bounded`/`riscv32-bounded`/`riscv64-bounded` select explicit additive bounded models |
+| `--cpu riscv64-bounded` | explicit timing model; generic RV32/RV64 is auto-detected when omitted. `aarch64`/`x86-64` select statistical generic models; `riscv32-bounded`/`riscv64-bounded`/`aarch64-bounded` select explicit additive bounded models |
 | `--board-profile PATH` | board timing profile in TOML (or JSON with a `.json` extension); supplies CPU, clocks, memory timing, pipeline/cache/branch models and WCET bounds |
 | `--path-analysis longest-path|ipet` | WCET backend when `[wcet]` is enabled; `ipet` uses the pure-Rust `microlp` solver |
 | `--flowfacts PATH` | external F4 `.ff` or FFX flow-fact file; may be repeated and requires a `[wcet]` profile |
@@ -589,25 +591,26 @@ Useful flags:
 | `--max-diagnostics N` | cap retained diagnostics (default 500) |
 | `--verbose` | print a summary to stderr |
 
-Cortex-M auto-detection maps ARM `Tag_CPU_arch` values (`6S-M`, `7-M`, `7E-M`,
-`8-M`) to the closest timing family. A `7E-M` image is treated as Cortex-M4;
-pass `--cpu cortex-m7` if it is actually an M7. Generic AArch64/x86-64 cycle
-tables are opt-in because their results are statistical throughput estimates,
-not bounds for a specific core.
+Generic RISC-V throughput tables are auto-detected (`riscv32`/`riscv64`);
+use `riscv32-bounded`, `riscv64-bounded`, or `aarch64-bounded` together with
+board memory regions when you need an explicit upper bound. Generic AArch64/x86-64
+cycle tables are opt-in because their results are statistical throughput
+estimates, not bounds for a specific core.
 
 `--board-profile` is opt-in and never enabled by auto-detection. The profile's
 CPU model must match the ELF architecture and any explicit `--cpu`; `--freq`
-overrides its core clock while keeping its source visible in the CFG/CFG timing
+overrides its core clock while keeping its source visible in the CFG timing
 metadata. Without a profile, timing output is unchanged.
 Example profiles:
-[board costs](examples/profiles/cortex-m0-isr.toml),
-[Cortex-M4 pipeline](examples/profiles/cortex-m4-pipeline.toml),
-[I-cache](examples/profiles/cortex-m7-icache.toml),
-[D-cache](examples/profiles/cortex-m7-dcache.toml),
-[branch prediction](examples/profiles/cortex-m7-branch-prediction.toml),
-[data memory](examples/profiles/cortex-m7-data-memory.toml),
-[WCET](examples/profiles/cortex-m7-wcet.toml),
-[full-stack](examples/profiles/cortex-m4-full-stack.toml) and
+[AArch64 ISR](examples/profiles/aarch64-baremetal-isr.toml),
+[RISC-V 32 pipeline](examples/profiles/riscv32-pipeline.toml),
+[I-cache](examples/profiles/riscv32-icache.toml),
+[D-cache](examples/profiles/riscv32-dcache.toml),
+[branch prediction](examples/profiles/riscv32-branch-prediction.toml),
+[data memory](examples/profiles/riscv32-data-memory.toml),
+[WCET](examples/profiles/riscv32-wcet.toml),
+[RV32 full-stack](examples/profiles/riscv32-full-stack.toml),
+[RV64 full-stack](examples/profiles/riscv64-full-stack.toml) and
 [RISC-V multicore](examples/profiles/riscv64-multicore.toml) examples.
 `tests/full_stack_profile.rs` verifies that the combined model costs compose
 block by block.
@@ -631,29 +634,22 @@ legend.
 
 ## Example
 
-`tests/fixtures/cortex_m0/main.c` defines a reset handler, a main loop, a
-sensor task, USART1 IRQ 37, and a Cortex-M vector table. The analyzer recovers:
+`tests/fixtures/rust_baremetal/main.rs` defines `_start`, a `.trap` table with
+`trap_handler`, `main`, `sensor_task`, and a bounded loop `delay` targeting
+`riscv64gc-unknown-none-elf`. The analyzer recovers:
 
 - function nodes and basic blocks for all functions;
-- direct calls `Reset_Handler -> main`, `main -> sensor_task`,
-  `sensor_task -> delay`, `main -> delay`;
-- `ctx:startup`, `ctx:main` and `ctx:isr:53` with an `isr-activate` edge
-  (vector 53, IRQ 37);
-- Cortex-M0 cycle ranges and nanosecond estimates at 48 MHz.
+- direct calls `main -> sensor_task`, `sensor_task -> delay`, `main -> delay`;
+- `startup`, `main`, and `.trap` ISR roots;
+- `riscv64-bounded` cycle ranges and nanosecond estimates when given `--cpu` or
+  a board profile.
 
-`examples/rust-concurrency/` is a `#![no_std]` Cortex-M Embassy image. It
-starts a thread-mode executor, runs an `app_main` async task, and spawns sensor
-and monitor tasks. The analyzer recovers six contexts (startup, main, app_main,
-sensor, monitor, HardFault), three `rust-embassy` spawn edges, and resolves each
-task to its `TaskStorage<...>::poll` entry. The executor's dynamic poll dispatch
-is expanded into four low-confidence candidate call edges. Inlined
-`Spawner::spawn` call sites are recovered from DWARF. Unused Cortex-M vectors
-that alias `DefaultHandler` are filtered instead of producing false ISR
-contexts.
-
-`tests/fixtures/cortex_m_spawn/main.c` calls `xTaskCreate(my_task, ...)`.
-M1 resolves the entry pointer from the Thumb literal pool and emits a FreeRTOS
-`spawn` edge to a thread context whose entry is `my_task`.
+`examples/rust-concurrency/` is a `#![no_std]` RISC-V 32 (`riscv32imac-unknown-none-elf`)
+Embassy image. It starts the executor, runs an `app_main` async task, and spawns
+`sensor_task` and `monitor_task`. The analyzer recovers execution roots, three
+`rust-embassy` spawn edges, and resolves each task to its `TaskStorage<...>::poll`
+entry. The executor's dynamic poll dispatch is expanded into bounded candidate
+call edges, and inlined `Spawner::spawn` call sites are recovered from DWARF.
 
 ## Worked examples
 
@@ -661,13 +657,14 @@ The [`examples/`](examples/) directory contains complete, reproducible examples
 with source, ELF, JSON, DOT and rendered SVG:
 
 - [`examples/rust-concurrency/`](examples/rust-concurrency/README.md) builds the
-  no-std Cortex-M Embassy image with the recommended `analysis` profile (`-O1`,
+  `no_std` RISC-V 32 Embassy image with the recommended `analysis` profile (`-O1`,
   full DWARF, ThinLTO, `panic=abort`). It shows async task roots,
   DWARF-recovered inline spawns and realistic `TaskStorage::poll` entries, plus
   per-`start_tasks` CFG JSON/SVG/Mermaid artifacts.
-- [`examples/cortex-m0-isr/`](examples/cortex-m0-isr/README.md) is a small
-  Cortex-M0 image with reset/main/ISR contexts, USART1 IRQ 37, direct calls,
-  48 MHz cycle-to-nanosecond estimates, and a per-`main` CFG export.
+- [`examples/aarch64-baremetal-isr/`](examples/aarch64-baremetal-isr/README.md)
+  is a bare-metal AArch64 (`aarch64-unknown-none`) image with a 2048-byte
+  aligned `.vectors` exception table, `irq_handler`, `sync_exception_handler`,
+  bounded `sensor_step`, and `aarch64-bounded` timing/WCET estimates.
 
 See [docs/cfg-format.md](docs/cfg-format.md) for the program CFG document and
 [docs/board-profile.md](docs/board-profile.md) for timing profiles. Each
@@ -676,8 +673,8 @@ example's `make` target regenerates its artifacts.
 ## Layout
 
 ```
-crates/elf2tdg-schema/    shared IDs, diagnostics, timing and runtime records
-crates/elf2tdg/           loader, decoders, CFG/call graph, timing, runtime rules,
+crates/cfgtime-schema/    shared IDs, diagnostics, timing and runtime records
+crates/cfgtime/           loader, decoders, CFG/call graph, timing, runtime rules,
                           origin tracking, emitters, CLI
 docs/cfg-format.md        program CFG, roots, calls, concurrency and timing
 docs/text-report.md       readable CFG/WCET report sections and semantics
@@ -690,8 +687,8 @@ docs/analysis-profile.md  recommended firmware build flags and inline DWARF
 docs/elf-view.md          loader-backed ELF layout, colors and disassembly limits
 docs/benchmarks.md        benchmark suite format, report fields and OTAWA reference workflow
 benchmarks/               local benchmark corpus, suite and conservative profiles
-examples/                 worked Rust and Cortex-M examples plus artifacts
-tests/fixtures/           C firmware and Rust allocator/static-trait fixtures
+examples/                 worked RISC-V 32 Embassy and AArch64 ISR examples plus artifacts
+tests/fixtures/           Rust no_std bare-metal and allocator/static-trait fixtures
 fuzz/                     cargo-fuzz ELF/CFG validation harness
 ```
 

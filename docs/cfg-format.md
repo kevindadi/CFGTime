@@ -27,34 +27,34 @@ and timing metadata.
 The CFG is the primary analysis and default view:
 
 ```sh
-elf2tdg firmware.elf --format json
+cfgtime firmware.elf --format json
 ```
 
 ```sh
 # Complete CFG JSON for one function
-elf2tdg firmware.elf --view cfg --format json \
+cfgtime firmware.elf --view cfg --format json \
     --function main --output main.cfg.json
 
-# Default system export: main + startup + ISR vectors + tasks + callbacks +
-# pointer roots + symbol/DWARF function roots
-elf2tdg firmware.elf --view cfg --format json --output system.cfg.json
+# Default system export: main + startup + trap/exception vectors + tasks +
+# callbacks + pointer roots + symbol/DWARF function roots
+cfgtime firmware.elf --view cfg --format json --output system.cfg.json
 
 # Single-root slice for focused analysis
-elf2tdg firmware.elf --view cfg --format json \
+cfgtime firmware.elf --view cfg --format json \
     --reachable-from main --output main.cfg.json
-elf2tdg firmware.elf --view cfg --format json \
+cfgtime firmware.elf --view cfg --format json \
     --reachable-from sensor_task --output sensor-task.cfg.json
 
 # Complete image export (can be very large)
-elf2tdg firmware.elf --view cfg --format json \
+cfgtime firmware.elf --view cfg --format json \
     --all-functions --output program.cfg.json
 
 # Graphviz and Mermaid
-elf2tdg firmware.elf --view cfg --format dot --function main --output main.dot
-elf2tdg firmware.elf --view cfg --format mermaid --function main --output main.mmd
+cfgtime firmware.elf --view cfg --format dot --function main --output main.dot
+cfgtime firmware.elf --view cfg --format mermaid --function main --output main.mmd
 
 # Block/call skeleton without instruction arrays
-elf2tdg firmware.elf --view cfg --format json --function main \
+cfgtime firmware.elf --view cfg --format json --function main \
     --no-cfg-instructions --output main-blocks.json
 ```
 
@@ -86,18 +86,18 @@ dead-code decisions. Graph passes must also preserve unresolved call sites:
 `ProgramCfg.calls` retains them with `unresolved: true` and
 `confidence: unknown`, rather than pretending the caller has no outbound call.
 
-Vector-table roots are read from `.vector_table`/`.isr_vector`-style sections.
-The initial stack word is skipped, Thumb bits are cleared and unused vectors
-that all point at a default handler symbol are excluded. The reset vector and
-real ISRs remain roots.
+Vector-table and trap roots are read from `.trap`, `.vectors`,
+`.vector_table`, `.isr_vector`, and similar allocated sections. Direct branch
+targets (`b`, `jal`, `j`) inside vector entries become ISR roots, while shared
+default handlers are excluded when aliased across unused entries.
 
 Pointer roots are recovered from pointer-aligned words in allocated data:
 `.init_array`/`.fini_array`/`.preinit_array`/`.ctors`/`.dtors`, writable data
 and GOT sections, and read-only `.rodata`/`.srodata`/`.data.rel.ro` tables. A
 value is accepted when it already names a discovered function or when the slot
-is strong evidence (a resolved relocation, an init/fini array, a Thumb function
-pointer, or a plausible function prologue). They are listed as
-`pointer_roots` in CFG JSON and seed the default system export, so a callback
+is strong evidence (a resolved relocation, an init/fini array, or a plausible
+function prologue). They are listed as `pointer_roots` in CFG JSON and seed the
+default system export, so a callback
 table or global function-pointer variable can keep a function visible without
 a call edge. The analyzer emits an informational `pointer-roots` diagnostic.
 
@@ -120,15 +120,11 @@ or destructor behavior.
 Filtering happens after analysis, so it reduces export size and layout time but
 does not change ELF decoding or analysis time.
 
-ARM Cortex-M vector tables are the primary static-root source. Detection is
-not limited to one section name: the loader also recognizes the characteristic
-initial-SP word followed by Thumb handler addresses when a table is embedded in
-another allocated section. ARM/AArch64 exception-vector sections and RISC-V
-`.trap`/vector sections contribute their base address and direct branch targets
-(`b`/`jal`), so vector/trap dispatch becomes reachable without a call edge.
-Executable symbols with recognizable `vector`, `trap` or `exception` names
-(such as `vectors`, `__vector_table`, `trap_entry` or `exception_handler`) are
-also retained. `_init`/`_fini` and startup symbols are architecture-level roots
+AArch64 exception-vector sections and RISC-V `.trap`/vector sections
+contribute their base address and direct branch targets (`b`/`jal`), so
+vector/trap dispatch becomes reachable without a call edge. Executable symbols
+with recognizable `vector`, `trap` or `exception` names (such as `vectors`,
+`__vector_table`, `trap_entry` or `exception_handler`) are also retained. `_init`/`_fini` and startup symbols are architecture-level roots
 as well. Every remaining named code symbol and DWARF subprogram entry is
 a general function root rather than an architecture-specific one.
 Computed trap dispatch through `auipc`+`jalr` or a value written to `mtvec`/
@@ -281,8 +277,6 @@ Switch tables are recognized in these layouts:
   register, such as `mov table(,%rdi,8), %rax; jmp *%rax`, or
   `lea table(%rip), %rdx; movslq table(,%rdi,4), %rax;
   add %rdx,%rax; jmp *%rax`;
-- ARM Thumb `tbb [pc, rN]` and `tbh [pc, rN, lsl #1]`, including
-  register-based table bases;
 - AArch64 relative byte and halfword tables such as
   `adr base; ldrb wN, [table, xM]; add base, base, wN, lsl #2; br base`;
 - AArch64 signed word-offset tables such as
@@ -290,10 +284,6 @@ Switch tables are recognized in these layouts:
   add base, base, xN; br base`;
 - AArch64 absolute-pointer tables such as
   `adrp/add table; ldr xN, [table, xM, lsl #3]; br xN`;
-- ARM A32 conditional PC loads such as
-  `cmp rN, N; ldrls pc, [pc, rN, lsl #2]` with absolute-address table entries;
-- ARM A32 branch tables such as `addls pc, pc, rN, lsl #2` followed by
-  branch instructions, expanded through their table-entry blocks;
 - RISC-V absolute-pointer tables such as
   `slli index, index, 2; ...; add index, index, table; lw target, 0(index); jr target`;
 - RISC-V table-relative offset tables used by PIC/PIE code, such as
@@ -310,10 +300,7 @@ targets the table path and an unconditional jump reaches the default block.
 Without a recoverable guard the scan falls back to a 256-entry safety limit.
 Each valid entry becomes a CFG successor; entries outside the function become
 tail-call candidates. x86 indexed instructions report `indirect` as
-`indexed-memory` with `base`, `index`, `scale` and `disp`; Thumb table branches
-report `table-branch` with `halfword`, `index` and an optional base; A32 PC
-tables report `table-load` with `index`, `base` and `disp`; A32 branch tables
-report `branch-table` with an optional base and index.
+`indexed-memory` with `base`, `index`, `scale` and `disp`.
 
 Caller-argument propagation accepts only a unique executable target across the
 known callers and marks the resulting call as indirect/medium confidence. If
@@ -445,7 +432,7 @@ global data.
 ```json
 {
   "cfg_schema_version": "2.45",
-  "image": { "arch": "thumb", "...": "..." },
+  "image": { "arch": "riscv32", "...": "..." },
   "timing": { "models": [], "frequency_domains": [] },
   "wcet": {
     "model": "cfg-ipet", "solver": "microlp", "max_states": 0,
@@ -532,7 +519,7 @@ global data.
     "caveats": []
   },
   "pipeline": {
-    "model": "cortex-m4-edge-context",
+    "model": "riscv32-bounded-edge-context",
     "edges": [
       { "function": "fn:0x80000d8", "source": "0x80000e6",
         "target": "0x80000e8", "site": "0x80000e6", "stall_cycles": 3.0 }
@@ -708,7 +695,7 @@ pipeline profile is active,
 `ipet.pipeline_model` is `state-product` when IPET propagated the full
 per-function pipeline state table through the CFG, or `edge-context` when only
 first-order edge stalls were available. The top-level `pipeline.model` names
-the selected timing model, for example `cortex-m4-edge-context` or
+the selected timing model, for example `riscv32-bounded-edge-context` or
 `aarch64-bounded-edge-context`. The state product starts with ready
 registers and resources at function entry, carries the exit state across
 edges, and resets on call-return edges; it falls back to edge stalls when the
@@ -1073,14 +1060,13 @@ asserts that the CFG validates.
   noreturn calls have no continuation. Call targets remain metadata, not
   intra-function CFG edges.
 - Recognized jump-table forms on x86-64 (including base-less absolute pointer
-  and offset tables), ARM Thumb/A32, common AArch64 relative
+  and offset tables), common AArch64 relative
   byte/halfword/word and absolute-pointer layouts, and RISC-V absolute-pointer
   and table-relative offset layouts are expanded. Guarded tables larger than
   256 entries are supported; unguarded scans stay conservative.
   Computed/indirect tables remain unresolved; heap/stack trait-object vtable
   calls use bounded candidate resolution, not full field-sensitive points-to.
-- Cortex-M vector tables are found by section name or by the initial-SP and
-  Thumb-handler pattern. ARM/AArch64 exception vectors and RISC-V trap vectors
+- AArch64 exception vectors and RISC-V trap vectors
   need a recognizable vector/trap/exception section or symbol; a bare table
   installed at run time through `VBAR`/`mtvec` is not recovered.
 - Pointer roots require a direct pointer-shaped function address in an

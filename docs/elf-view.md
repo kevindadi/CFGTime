@@ -6,7 +6,7 @@ checking what the loader actually saw and for explaining the memory layout of
 an embedded image.
 
 ```sh
-elf2tdg firmware.elf --view elf --output firmware-elf.mmd
+cfgtime firmware.elf --view elf --output firmware-elf.mmd
 ```
 
 Mermaid is the default (and currently only) format for this view. Render the
@@ -57,7 +57,7 @@ Instruction colors describe the mnemonic class:
 |---|---|---|
 | red | call | `bl`, `call`, `jal` |
 | orange | branch | conditional/unconditional jumps |
-| purple | return | `bx lr`, `ret`, `jr ra`, interrupt return |
+| purple | return | `ret`, `jr ra`, `c.jr ra`, interrupt return |
 | blue | stack | `push`, `pop`, prologue/epilogue stack frames |
 | green | memory | loads and stores |
 | gray | arithmetic/logic | arithmetic, logic, moves and address calculation |
@@ -78,10 +78,10 @@ The default limit is 256 instructions per executable section:
 
 ```sh
 # Smaller per-section listing
-elf2tdg firmware.elf --view elf --elf-max-insns 64 --output layout.mmd
+cfgtime firmware.elf --view elf --elf-max-insns 64 --output layout.mmd
 
 # No limit (can make the diagram very large)
-elf2tdg firmware.elf --view elf --elf-max-insns 0 --output layout.mmd
+cfgtime firmware.elf --view elf --elf-max-insns 0 --output layout.mmd
 ```
 
 When a section is truncated, the diagram contains a note with the remaining

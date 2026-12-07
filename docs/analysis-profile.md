@@ -33,16 +33,15 @@ Build and analyze it with:
 
 ```sh
 cargo build --profile analysis
-# For the bundled Cortex-M example:
-cargo build --profile analysis --target thumbv7em-none-eabi
+# For the bundled RISC-V Embassy example:
+cargo build --profile analysis --target riscv32imac-unknown-none-elf
 
-elf2tdg target/analysis/firmware --view cfg --format json \
+cfgtime target/analysis/firmware --view cfg --format json \
     --function my_crate::main --output main-cfg.json
 ```
 
-For C/C++, use the equivalent `-O1 -g` build and pass `-g` through to the
-linker; do not let a packaging step run `strip` on the final image. Keep
-`.symtab` and the DWARF sections in the artifact that is given to the analyzer.
+Keep `.symtab` and the DWARF sections in the artifact passed to the analyzer;
+do not let a packaging step run `strip` on the final ELF.
 
 ## Why the settings help
 
@@ -50,11 +49,11 @@ linker; do not let a packaging step run `strip` on the final image. Keep
   wrappers and stack traffic while inlining less aggressively than `-O2`.
   It is not a guarantee: compilers can still inline, and some `-O1` code is
   larger than expected.
-- `debug = true` writes full DIEs, not just line tables. Rust and C/C++
-  toolchains emit `DW_TAG_inlined_subroutine` records with concrete low/high
-  PC ranges. `debug = "line-tables-only"` is not the right choice: exact
-  contents are toolchain-dependent, and it can omit the full inline/type
-  information needed for reliable recovery.
+- `debug = true` writes full DIEs, not just line tables. The Rust toolchain
+  emits `DW_TAG_inlined_subroutine` records with concrete low/high PC ranges.
+  `debug = "line-tables-only"` is not the right choice: exact contents are
+  toolchain-dependent, and it can omit the full inline/type information needed
+  for reliable recovery.
 - `strip = "none"` preserves both the symbol table and debug sections. If a
   separate linker or packaging step strips the ELF, the profile cannot help.
 - `lto = "thin"` removes dead code and retains ThinLTO debug information. It
@@ -69,22 +68,18 @@ linker; do not let a packaging step run `strip` on the final image. Keep
   precompiled `std` still contains panic/formatting paths. The supported Rust
   profile is `no_std`, so the application does not link that runtime at all.
 
-## Support profile: no_std only
+## Support profile: Rust `#![no_std]`
 
-The analyzer targets freestanding images:
+CFGTime targets freestanding Rust `#![no_std]` images on RISC-V 32/64, AArch64,
+and x86-64:
 
-- Rust: Embassy (`embassy_executor::Spawner::spawn`, task polling) and RTIC;
+- Rust concurrency: Embassy (`embassy_executor::Spawner::spawn`, task polling),
+  RTIC, `critical-section`, `embassy-sync`, and `spin`;
 - `core` and optional `alloc` code in the analyzed image;
 - no Rust `std`/Tokio/async-std/smol/Rayon/crossbeam rules;
-- no C++ standard-library threading or locking rules (`std::thread`,
-  `std::jthread`, `std::async`, `std::mutex`, `std::shared_mutex`).
-
-C, freestanding C++ and native RTOS APIs remain supported separately. Host
-POSIX pthread, OpenMP and other operating-system runtimes are outside the
-global no-std profile. A Rust image that links `std` or Tokio is outside the
-supported profile; the analyzer will not synthesize task roots for those APIs.
-A C++ image that links the standard library is likewise outside the supported
-profile for concurrency and lock recovery.
+- C/C++ ELFs and C RTOS APIs are not actively advanced unless contributed via
+  community PRs; host runtimes (`std`, POSIX pthread, OpenMP) are outside the
+  `no_std` profile.
 
 ## Keep formatting and panic scaffolding out of the application
 
@@ -103,10 +98,10 @@ Build settings cannot remove code that the application actually calls. Avoid
 The bundled Embassy example uses `#![no_std]`, matches fallible spawn results
 with `if let`, and observes task results with `core::hint::black_box`; it does
 not format or print them. Its analysis profile also sets `panic = "abort"`.
-These are example and profile policies, not requirements that `elf2tdg` imposes
+These are example and profile policies, not requirements that `cfgtime` imposes
 on every analyzed image.
 
-## What elf2tdg recovers
+## What cfgtime recovers
 
 The loader reads `DW_TAG_inlined_subroutine` DIEs and resolves names through
 `DW_AT_abstract_origin`/`DW_AT_specification`. CFG functions now carry a compact
@@ -150,10 +145,10 @@ database: location lists, split-DWARF cross-unit references and flattened
 anonymous aggregates are outside the bounded extraction.
 
 The CFG also exposes typed `locks` events for acquire/try-acquire/release
-operations. The supported rules cover FreeRTOS/Zephyr/ThreadX
-semaphores/mutexes. Lock identity and ordering are deliberately not guessed.
-The supported no-std profile does not define POSIX pthread, Rust
-std/`parking_lot` or C++ standard-library lock rules.
+operations from Rust `no_std` primitives (`critical-section`, `embassy-sync`,
+`spin`). Lock identity and ordering are deliberately not guessed. The
+supported `no_std` profile does not define POSIX pthread, Rust
+`std`/`parking_lot` or C++ standard-library lock rules.
 
 ## Limits
 
@@ -163,7 +158,7 @@ std/`parking_lot` or C++ standard-library lock rules.
   remove or relocate debug data. Verify the final image, not just an object
   file, with `readelf -S` (look for `.debug_info` and `.symtab`).
 - `addr2line` maps an address to source and inline frames; enumerating ranges
-  still requires walking the DWARF DIE tree, which elf2tdg does with `gimli`.
+  still requires walking the DWARF DIE tree, which `cfgtime` does with `gimli`.
 - An inline lock range identifies where a lock operation was generated. It does
   not by itself prove lock ordering, contention behavior or absence of
   deadlocks; those require additional synchronization analysis.

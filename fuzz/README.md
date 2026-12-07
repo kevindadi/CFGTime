@@ -23,8 +23,8 @@ Seed the corpus with the checked-in examples:
 mkdir -p fuzz/corpus/elf_analysis
 cp examples/rust-concurrency/artifacts/rust-concurrency-analysis.elf \
     fuzz/corpus/elf_analysis/rust-concurrency.elf
-cp examples/cortex-m0-isr/artifacts/cortex-m0-isr.elf \
-    fuzz/corpus/elf_analysis/cortex-m0-isr.elf
+cp examples/aarch64-baremetal-isr/artifacts/aarch64-baremetal-isr.elf \
+    fuzz/corpus/elf_analysis/aarch64-baremetal-isr.elf
 cp tests/fixtures/rust_alloc_trait/firmware.elf \
     fuzz/corpus/elf_analysis/rust-alloc-trait.elf
 ```

@@ -26,11 +26,11 @@ Each pass declares:
 - a soundness claim (`model-only`, `model-dependent`, `safe-upper-bound`,
   `estimate`, `planned`).
 
-The catalog lives in `crates/elf2tdg/src/passes.rs` and is exposed by:
+The catalog lives in `crates/cfgtime/src/passes.rs` and is exposed by:
 
 ```sh
-elf2tdg --list-passes
-elf2tdg --list-passes --board-profile board.toml
+cfgtime --list-passes
+cfgtime --list-passes --board-profile board.toml
 ```
 
 The analyzer still invokes the current analyses directly. The catalog is the
@@ -52,7 +52,7 @@ Rust `dylib` interface.
 |---|---|---|
 | P0 | CFG recovery, roots, runtime rules, longest-path WCET | implemented |
 | P1 | Flow facts and IPET/ILP backend | implemented: profile bounds, F4 `.ff`/FFX import, conservative counted-loop inference, context-sensitive caller-chain and call-site analysis, FFX branch/call facts, unordered/structurally-forced/cross-iteration/cross-function ordered infeasible-path conflicts in IPET (ordered loop and cross-function conflicts use product automata; cross-function inlines one or more direct call groups and both forms support loop-scoped sequences with entry, per-iteration backedge, numeric-iteration or last-iteration reset, including nested and mixed loop/non-loop contexts, while unordered same-function presence indicators cover mixed loop/non-loop, nested-loop and disjoint-loop elements and numeric/last/all selected-iteration presence automata including mixed inside/outside elements, plus cross-function unordered presence with function, per-loop-entry, numeric/last or all-iteration scope including mixed inside/outside items), per-function IPET, pure-Rust `microlp`; richer FFX constructs and conflict scalability are next |
-| P2 | Cache, pipeline and branch constraints in IPET | first versions implemented: per-block LRU I/D-cache models with line-split logical blocks and a per-function cache-state product, a full instruction-cache CCG flow model, per-line first-miss and aggregate conflict bounds for fallback, concrete branch-predictor state products with per-edge misprediction costs, optional unknown first-execution history, global-history, gshare, local-history, configurable two-level pattern tables, a global/local tournament predictor, set-associative BTB miss models and bounded return-address stacks, interprocedural branch summaries that carry predictor state and branch costs through direct calls, and multiple-issue Cortex-M4 plus generic/bounded AArch64/RISC-V resource/dependency pipeline models with full inter-block state tables in the IPET state product with first-order edge stalls as fallback; other tournament component pairs are next |
+| P2 | Cache, pipeline and branch constraints in IPET | first versions implemented: per-block LRU I/D-cache models with line-split logical blocks and a per-function cache-state product, a full instruction-cache CCG flow model, per-line first-miss and aggregate conflict bounds for fallback, concrete branch-predictor state products with per-edge misprediction costs, optional unknown first-execution history, global-history, gshare, local-history, configurable two-level pattern tables, a global/local tournament predictor, set-associative BTB miss models and bounded return-address stacks, interprocedural branch summaries that carry predictor state and branch costs through direct calls, and AArch64/RISC-V resource/dependency pipeline models with full inter-block state tables in the IPET state product with first-order edge stalls as fallback; other tournament component pairs are next |
 | P3 | Call-site-sensitive context summaries, bounded recursion, SMT infeasible paths | first version implemented in P1: FFX `address`/`site` frames distinguish call sites and select per-site callee/partition versions; bounded recursion and SMT infeasible paths are planned |
 | P4 | Interrupt/CRPD and multicore shared-resource interference | first versions implemented: `[multicore]` per-access/per-fetch budget, a layered task/place/transition model, its state-equation ILP relaxation, `[system]` activation/periodic/resource/lock/link constraints, work-conserving and fixed-priority per-task response bounds, priority-ceiling blocking and priority-inversion analysis, and a first discrete-time-expanded deadline-feasibility model; timed-state response analysis, priority inheritance/chained blocking, automatic link derivation, arbitration schedules, shared caches, CRPD and interrupt effects are next |
 | P5 | Probabilistic/measurement-based or ML-assisted modes | out of scope until P1-P4 are sound |
@@ -60,7 +60,7 @@ Rust `dylib` interface.
 The IPET first version is available with:
 
 ```sh
-elf2tdg firmware.elf --board-profile board.toml \
+cfgtime firmware.elf --board-profile board.toml \
   --path-analysis ipet --view cfg --format text --function main
 ```
 
@@ -100,7 +100,7 @@ use monolithic IPET. The remaining P1 work is:
    beyond canonical counted loops.
 2. A convenience API for programmatic flow facts beyond files and `[wcet]`.
 3. Larger benchmarks comparing IPET and longest-path precision and solve time.
-   `elf2tdg-bench` now provides a reproducible local suite with cycle results,
+   `cfgtime-bench` now provides a reproducible local suite with cycle results,
    model/fallback summaries and external-reference slots; OTAWA reference
    population, larger public benchmark sets and richer partition shapes
    remain.
@@ -284,7 +284,7 @@ from summed local estimates.
   call/return and indirect-call targets are outside the model. The RAS models
   per-function call-return push/pop and return misses; recursive nesting and
   cross-function stack occupancy are outside the model.
-- The board-profile pipeline model (Cortex-M4 and AArch64/RISC-V) remains
+- The board-profile pipeline model (generic/bounded AArch64 and RISC-V) remains
   statistical. IPET precomputes a per-function table of pipeline entry states
   reachable from function entry and charges the state-dependent block cost in
   its state product, including loop-carried resource/register state. Call-return
@@ -310,7 +310,7 @@ from summed local estimates.
   exact reachability, priority inheritance/chained blocking or timed-state
   order; spawn/join annotations are recorded separately from explicit link
   constraints.
-- Cortex-M7, generic RISC-V, generic AArch64 and x86-64 models are statistical.
+- Generic RISC-V, generic AArch64 and x86-64 models are statistical.
   Opt-in bounded abstract AArch64/RISC-V models (`aarch64-bounded`,
   `riscv32-bounded`, `riscv64-bounded`) are available, but they require a board
   profile with memory regions for `--require-safe` and still exclude multicore

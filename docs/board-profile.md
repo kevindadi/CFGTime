@@ -10,8 +10,8 @@ to enable one. Profiles apply to CFG analysis; `--view elf` reads only
 loader data and rejects the option.
 
 ```bash
-elf2tdg firmware.elf \
-  --board-profile examples/profiles/cortex-m0-isr.toml \
+cfgtime firmware.elf \
+  --board-profile examples/profiles/aarch64-baremetal-isr.toml \
   --output cfg.json
 ```
 
@@ -22,20 +22,20 @@ timing, multicore, WCET and layered system models. The profile is strictly
 validated before analysis:
 unknown fields, duplicate selectors, overlapping memory regions, zero
 frequencies and invalid cycle ranges are errors.
-[`examples/profiles/cortex-m4-pipeline.toml`](../examples/profiles/cortex-m4-pipeline.toml)
-shows the Cortex-M4 pipeline model,
-[`examples/profiles/cortex-m7-icache.toml`](../examples/profiles/cortex-m7-icache.toml)
+[`examples/profiles/riscv32-pipeline.toml`](../examples/profiles/riscv32-pipeline.toml)
+shows the RISC-V pipeline model,
+[`examples/profiles/riscv32-icache.toml`](../examples/profiles/riscv32-icache.toml)
 shows an instruction-cache profile,
-[`examples/profiles/cortex-m7-dcache.toml`](../examples/profiles/cortex-m7-dcache.toml)
-shows a data-cache profile, and
-[`examples/profiles/cortex-m7-branch-prediction.toml`](../examples/profiles/cortex-m7-branch-prediction.toml)
-shows a branch-prediction profile, and
-[`examples/profiles/cortex-m7-data-memory.toml`](../examples/profiles/cortex-m7-data-memory.toml)
-shows per-region data-memory timing, and
-[`examples/profiles/cortex-m7-wcet.toml`](../examples/profiles/cortex-m7-wcet.toml)
+[`examples/profiles/riscv32-dcache.toml`](../examples/profiles/riscv32-dcache.toml)
+shows a data-cache profile,
+[`examples/profiles/riscv32-branch-prediction.toml`](../examples/profiles/riscv32-branch-prediction.toml)
+shows a branch-prediction profile,
+[`examples/profiles/riscv32-data-memory.toml`](../examples/profiles/riscv32-data-memory.toml)
+shows per-region data-memory timing,
+[`examples/profiles/riscv32-wcet.toml`](../examples/profiles/riscv32-wcet.toml)
 shows a WCET profile, and
-[`examples/profiles/cortex-m4-full-stack.toml`](../examples/profiles/cortex-m4-full-stack.toml)
-combines the Cortex-M4 pipeline with fetch/data memory timing, both caches,
+[`examples/profiles/riscv32-full-stack.toml`](../examples/profiles/riscv32-full-stack.toml)
+combines the RISC-V pipeline with fetch/data memory timing, both caches,
 branch prediction and WCET.
 
 ## Resolution order
@@ -61,7 +61,7 @@ the available model classes, including bounded AArch64/RISC-V models.
 without requiring an input ELF:
 
 ```sh
-elf2tdg --print-default-profile --cpu cortex-m4 > board.toml
+cfgtime --print-default-profile --cpu riscv64-bounded > board.toml
 ```
 
 Only `schema_version`, `id`, `arch` and `cpu` are active. `schema_version`
@@ -69,7 +69,7 @@ defaults to `2`, `id` defaults to `board:default`, and `arch` is inferred from
 `cpu` when omitted, so the minimum valid profile is:
 
 ```toml
-cpu = "cortex-m4"
+cpu = "riscv64-bounded"
 ```
 
 The template lists every supported hardware attribute as a commented example:
@@ -83,10 +83,10 @@ default a disabled model rather than an optimistic one.
 
 ```toml
 schema_version = 2
-id = "board:nucleo-f401re"
-name = "NUCLEO-F401RE at 84 MHz"
-arch = "thumb"
-cpu = "cortex-m4"
+id = "board:rv32-demo"
+name = "RV32IMAC Board at 100 MHz"
+arch = "riscv32"
+cpu = "riscv32-bounded"
 confidence = "medium"
 unknown_instructions = "warn"
 caveats = [
@@ -94,7 +94,7 @@ caveats = [
 ]
 
 [clocks.core]
-hz = 84_000_000
+hz = 100_000_000
 confidence = "high"
 
 [[memory]]
@@ -138,12 +138,12 @@ occupancy = 2
 | `schema_version` | no | Defaults to `2`. Use `1` for board-cost-only profiles, `2` for profiles that use `[pipeline]`, `[instruction_cache]`, `[data_cache]`, `[branch_prediction]`, `[multicore]`, `[wcet]`, `[system]` or per-region data-memory timing. |
 | `id` | no | Stable profile identifier recorded in the CFG timing metadata; defaults to `board:default`. |
 | `name` | no | Human-readable board name. |
-| `arch` | no | `thumb`, `aarch64`, `riscv32`, `riscv64` or `x86-64`; defaults from `cpu`. Architecture-family spellings such as `thumbv7em` and `x86_64` are normalized. |
-| `cpu` | yes | Built-in timing-model name, for example `cortex-m0`, `cortex-m4`, `riscv32`, `riscv64-bounded` or `aarch64-bounded`. |
+| `arch` | no | `riscv32`, `riscv64`, `aarch64` or `x86-64`; defaults from `cpu`. Architecture-family spellings such as `riscv32imac`, `aarch64-elf` and `x86_64` are normalized. |
+| `cpu` | yes | Built-in timing-model name: `riscv32`, `riscv32-bounded`, `riscv64`, `riscv64-bounded`, `aarch64`, `aarch64-bounded`, or `x86-64`. |
 | `confidence` | no | Overrides block-timing confidence (`high`, `medium`, `low`, `unknown`); otherwise the base model's confidence is used. |
 | `unknown_instructions` | no | `warn` (default) emits a `timing-unknown-instruction` diagnostic; `ignore` suppresses it. The fallback cost still applies. |
 | `caveats` | no | Extra caveats copied into the CFG timing metadata and block timing. |
-| `[pipeline]` | no | Enables the in-order resource/dependency model for Cortex-M4 or AArch64/RISC-V; see below. |
+| `[pipeline]` | no | Enables the in-order resource/dependency model for AArch64/RISC-V; see below. |
 | `[instruction_cache]` | no | Enables LRU instruction-cache analysis; see below. |
 | `[data_cache]` | no | Enables LRU data-cache analysis; see below. |
 | `[branch_prediction]` | no | Enables conditional-branch prediction analysis; see below. |
@@ -243,10 +243,9 @@ write buffers, prefetch and per-region cacheability are not modeled.
 
 The optional `[pipeline]` table switches block costing from independent
 instruction sums to an in-order, multiple-issue resource/dependency schedule. It
-requires `schema_version = 2`. It is supported for `cortex-m4` and for the
-generic and bounded AArch64/RISC-V timing models (`riscv32`, `riscv64`,
-`riscv32-bounded`, `riscv64-bounded`, `aarch64`, `aarch64-bounded`). Other
-cores are rejected. Issue is in program order; out-of-order and speculative
+requires `schema_version = 2`. It is supported for the generic and bounded
+AArch64/RISC-V timing models (`riscv32`, `riscv64`, `riscv32-bounded`,
+`riscv64-bounded`, `aarch64`, `aarch64-bounded`). Other cores are rejected. Issue is in program order; out-of-order and speculative
 issue are not modeled.
 
 | Field | Required | Meaning |
@@ -324,16 +323,16 @@ forwarding_latency = 2
 the class preset; it must be between `1` and that instruction's `latency`.
 Built-in class bypass latencies:
 
-| Class | Cortex-M4 | RISC-V | AArch64 |
-|---|---:|---:|---:|
-| load | 2 | 2 | 3 |
-| store | 1 | 1 | 1 |
-| push/pop | 2 | 2 | 3 |
-| ldm/stm | 2 | 2 | 3 |
-| branch/call/return | 1 | 1 | 1 |
-| multiply | 1 | 2 | 2 |
-| divide | 12 | 20 | 12 |
-| alu/nop/barrier/other | 1 | 1 | 1 |
+| Class | RISC-V | AArch64 |
+|---|---:|---:|
+| load | 2 | 3 |
+| store | 1 | 1 |
+| push/pop | 2 | 3 |
+| ldm/stm | 2 | 3 |
+| branch/call/return | 1 | 1 |
+| multiply | 2 | 2 |
+| divide | 20 | 12 |
+| alu/nop/barrier/other | 1 | 1 |
 
 A value equal to the class latency means the result is not readable before
 register-file writeback; this is the default for loads and divides, so the
@@ -398,19 +397,6 @@ Each `[[pipeline.instructions]]` entry overrides the built-in class mapping:
 Built-in defaults when no override matches. These are **generic in-order
 presets**, not verified timings for a particular board or core; use
 `[[pipeline.instructions]]` to record the target core's values.
-
-Cortex-M4:
-
-| Class | Resources | Latency | Occupancy |
-|---|---|---|---|
-| load | `load_store` | 2 | 1 |
-| store | `load_store` | 1 | 1 |
-| push/pop | `load_store` | 2 | 1 |
-| ldm/stm | `load_store` | 2 | 2 |
-| branch/call/return | `branch` | 1 | 1 |
-| multiply | `mul` | 1 | 1 |
-| divide | `div` | 12 | 1 |
-| alu/nop/barrier/other | `alu` | 1 | 1 |
 
 RISC-V (all RV32/RV64 generic and bounded models):
 
@@ -932,7 +918,7 @@ region. The analyzer fails before emitting the CFG if any of these conditions
 is not met:
 
 ```sh
-elf2tdg firmware.elf --board-profile board.toml \
+cfgtime firmware.elf --board-profile board.toml \
   --path-analysis ipet --require-safe --format json --output wcet.json
 ```
 

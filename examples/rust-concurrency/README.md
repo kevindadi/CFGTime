@@ -1,12 +1,12 @@
 # Rust no-std Embassy example
 
-[`main.rs`](main.rs) is a small `#![no_std]` Cortex-M firmware image built with
-`cortex-m-rt`, `embassy-executor`, and `static_cell`. It does **not** depend on `std`,
-`std::thread`, or Tokio.
+[`main.rs`](main.rs) is a small `#![no_std]` RISC-V firmware image built with
+`embassy-executor`, `critical-section`, and `static_cell`. It does **not** depend
+on `std`, `std::thread`, or Tokio.
 
 The application:
 
-- starts the Embassy thread-mode executor from `cortex_m_rt::entry`;
+- starts the Embassy executor from `_start` / `main` with a `.trap` vector table;
 - runs an `app_main` async task;
 - spawns a `sensor_task` and a `monitor_task` through
   `embassy_executor::Spawner::spawn`;
@@ -20,15 +20,15 @@ that poll function instead of emitting a placeholder entry.
 
 ## Build and analyze
 
-The target is `thumbv7em-none-eabi` (Cortex-M4 compatible). Install it once:
+The target is `riscv32imac-unknown-none-elf` (RV32IMAC). Install it once:
 
 ```sh
-rustup target add thumbv7em-none-eabi
+rustup target add riscv32imac-unknown-none-elf
 ```
 
-The example reads its target and `link.x` flags from
+The example reads its target and linker flags from
 [`.cargo/config.toml`](.cargo/config.toml), and uses
-[`memory.x`](memory.x) for the FLASH/RAM layout.
+[`linker.ld`](linker.ld) for the FLASH/RAM layout.
 
 ```sh
 make
@@ -42,13 +42,13 @@ make CARGO_FLAGS=--offline
 
 The build needs the target above and Graphviz `dot`. The `analysis` Cargo
 profile uses `-O1`, full DWARF, ThinLTO, `panic=abort`, and no symbol stripping.
-The analyzer is given an explicit Cortex-M4 timing model at 168 MHz.
+The analyzer is given an explicit `riscv32-bounded` timing model at 100 MHz.
 
 ## Artifacts
 
 | File | Contents |
 |---|---|
-| [`artifacts/rust-concurrency-analysis.elf`](artifacts/rust-concurrency-analysis.elf) | `thumbv7em-none-eabi` no-std ELF with DWARF and symbols |
+| [`artifacts/rust-concurrency-analysis.elf`](artifacts/rust-concurrency-analysis.elf) | `riscv32imac-unknown-none-elf` no-std ELF with DWARF and symbols |
 | [`artifacts/cfg-analysis-main.json`](artifacts/cfg-analysis-main.json) | lossless CFG JSON for `rust_concurrency::start_tasks`, including `inline_frames` |
 | [`artifacts/cfg-analysis-main.svg`](artifacts/cfg-analysis-main.svg) | function CFG diagram for the analysis build |
 | [`artifacts/cfg-analysis-main.mmd`](artifacts/cfg-analysis-main.mmd) | Mermaid source for the analysis CFG |
@@ -65,11 +65,11 @@ the loader view is documented in [`../../docs/elf-view.md`](../../docs/elf-view.
 
 ## What the analyzer recovers
 
-The program CFG contains six execution roots:
+The program CFG contains execution roots including:
 
-- `startup` and `main` from the Cortex-M reset path;
+- `startup` and `main` from `_start`;
 - task roots for `app_main`, `sensor_task` and `monitor_task`;
-- one ISR root for the real `HardFault` vector.
+- ISR root(s) from the `.trap` table (`trap_handler`).
 
 Three `rust-embassy` spawn annotations are recovered. The executor's bootstrap spawn
 of `app_main` points at its `TaskStorage::poll` function. The two user spawns
@@ -78,15 +78,10 @@ occur at inlined `Spawner::spawn` sites inside
 poll functions. Their DWARF inline ranges and `main.rs` source lines remain in
 [`cfg-analysis-main.json`](artifacts/cfg-analysis-main.json).
 
-Cortex-M vector tables alias every unused exception to `DefaultHandler` (often
-with a second weak name such as `PendSV`). The analyzer checks all symbol
-aliases at a vector address and skips these shared default stubs, so the example
-has one real ISR root instead of hundreds of false ones.
-
-The executor's task-poll dispatch (`blx r1` at `0x80005da`) is no longer left
-unresolved. The analyzer recognizes the load from task-header field `+12`,
-collects the executable values stored to that field across the image, and emits
-four bounded low-confidence call targets in one CFG call site:
+The executor's task-poll dispatch is no longer left unresolved. The analyzer
+recognizes the load from the task-header field, collects the executable values
+stored to that field across the image (including LLVM-merged global offsets),
+and emits bounded low-confidence call targets in one CFG call site:
 
 - `app_main` `TaskStorage::poll`
 - `sensor_task` `TaskStorage::poll`
@@ -113,10 +108,10 @@ Task aliases are first-class CFG selectors. Both forms select the real task
 poll body, not the future-initialization helper:
 
 ```sh
-elf2tdg artifacts/rust-concurrency-analysis.elf --view cfg --format json \
+cfgtime artifacts/rust-concurrency-analysis.elf --view cfg --format json \
     --function sensor_task --output sensor-task-cfg.json
 
-elf2tdg artifacts/rust-concurrency-analysis.elf --view cfg --format json \
+cfgtime artifacts/rust-concurrency-analysis.elf --view cfg --format json \
     --reachable-from sensor_task --output sensor-task-reachable.json
 ```
 
@@ -125,16 +120,14 @@ elf2tdg artifacts/rust-concurrency-analysis.elf --view cfg --format json \
 
 ## Scope
 
-The supported runtime profile for this project is global no-std:
+The supported runtime profile for CFGTime is Rust `#![no_std]`:
 
-- Rust: Embassy (`Spawner::spawn`, task polling) and RTIC;
+- Rust: Embassy (`Spawner::spawn`, task polling), RTIC, `critical-section`,
+  `embassy-sync`, and `spin`;
 - `core` and optional `alloc` symbols in the analyzed image;
 - no Rust `std`/Tokio/async-std/smol/Rayon/crossbeam rules;
-- no C++ standard-library threading or locking rules.
-
-C, freestanding C++ and native RTOS APIs remain supported separately. Host
-POSIX pthread, OpenMP and other operating-system runtimes are outside the
-global no-std profile. The example itself does not use heap allocation;
+- C/C++ ELFs are not actively advanced without community PRs. Host POSIX
+  pthread, OpenMP and operating-system runtimes are outside the `no_std` profile.
 real-time firmware should normally prefer static task pools unless an
 allocator has a bounded, analyzed policy.
 

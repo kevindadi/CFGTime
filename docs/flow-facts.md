@@ -5,7 +5,7 @@ flow-fact files, or by conservative counted-loop inference enabled by default.
 FFX files can also supply non-loop branch and call facts:
 
 ```sh
-elf2tdg firmware.elf --board-profile board.toml \
+cfgtime firmware.elf --board-profile board.toml \
   --flowfacts loops.ff --flowfacts extra.ffx \
   --path-analysis ipet --format text --function main
 ```
