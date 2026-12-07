@@ -1,0 +1,5445 @@
+{
+  "cfg_schema_version": "2.45",
+  "image": {
+    "path": "artifacts/rust-concurrency-analysis.elf",
+    "arch": "thumb",
+    "endianness": "little",
+    "entry": "0x8000401",
+    "elf_type": "exec",
+    "has_symbols": true,
+    "has_debug_info": true,
+    "has_relocations": false
+  },
+  "timing": {
+    "models": [
+      {
+        "id": "cortex-m4",
+        "arch": "thumb",
+        "core": "Cortex-M4",
+        "determinism": "bounded",
+        "table_version": "0.2.0-m3",
+        "params": {},
+        "caveats": [
+          "Core-cycle estimate excludes flash wait states, bus contention, interrupts and caches.",
+          "Load/store and branch penalties are table-based; cache/TCM configuration is not modeled."
+        ]
+      }
+    ],
+    "frequency_domains": [
+      {
+        "id": "clk:core",
+        "name": "core",
+        "hz": 168000000,
+        "source": "cli",
+        "confidence": "high"
+      }
+    ],
+    "default_frequency_domain": "clk:core",
+    "caveats": [
+      "Static timing estimates are not WCET bounds; loop bounds and execution counts are not inferred."
+    ]
+  },
+  "roots": [
+    {
+      "function": "fn:0x8000400",
+      "kind": "startup",
+      "name": "startup",
+      "confidence": "high"
+    },
+    {
+      "function": "fn:0x800082a",
+      "kind": "task",
+      "name": "rust_concurrency::app_main",
+      "confidence": "medium"
+    },
+    {
+      "function": "fn:0x800085c",
+      "kind": "task",
+      "name": "rust_concurrency::sensor_task",
+      "confidence": "medium"
+    },
+    {
+      "function": "fn:0x800089a",
+      "kind": "task",
+      "name": "rust_concurrency::monitor_task",
+      "confidence": "medium"
+    },
+    {
+      "function": "fn:0x80008de",
+      "kind": "main",
+      "name": "main",
+      "confidence": "high"
+    },
+    {
+      "function": "fn:0x80008e6",
+      "kind": "isr",
+      "name": "HardFault",
+      "vector": 3,
+      "confidence": "high"
+    }
+  ],
+  "calls": [
+    {
+      "caller": "fn:0x80005ea",
+      "callee": "fn:0x8000472",
+      "site": "0x8000618",
+      "direct": true,
+      "tail": false,
+      "conditional": false,
+      "heuristic": false,
+      "unresolved": false,
+      "confidence": "high"
+    },
+    {
+      "caller": "fn:0x80005ea",
+      "callee": "fn:0x800048e",
+      "site": "0x80006e8",
+      "direct": true,
+      "tail": false,
+      "conditional": false,
+      "heuristic": false,
+      "unresolved": false,
+      "confidence": "high"
+    }
+  ],
+  "concurrency": [
+    {
+      "function": "fn:0x80005ea",
+      "site": "0x800061c",
+      "operation": {
+        "kind": "spawn",
+        "runtime": "rust-embassy",
+        "api": "embassy::Spawner::spawn",
+        "name": "rust_concurrency::sensor_task",
+        "entry": "fn:0x800085c",
+        "spawn_kind": "async-task"
+      },
+      "confidence": "medium"
+    },
+    {
+      "function": "fn:0x80005ea",
+      "site": "0x80006ec",
+      "operation": {
+        "kind": "spawn",
+        "runtime": "rust-embassy",
+        "api": "embassy::Spawner::spawn",
+        "name": "rust_concurrency::monitor_task",
+        "entry": "fn:0x800089a",
+        "spawn_kind": "async-task"
+      },
+      "confidence": "medium"
+    }
+  ],
+  "functions": [
+    {
+      "id": "fn:0x80005ea",
+      "primary_name": "rust_concurrency[f63282d72979e930]::start_tasks",
+      "demangled_name": "rust_concurrency[f63282d72979e930]::start_tasks",
+      "symbols": [
+        "_RNvCsl8v9BujxlrE_16rust_concurrency11start_tasks"
+      ],
+      "language": "rust",
+      "kind": "normal",
+      "address": "0x80005ea",
+      "size": 434,
+      "section": ".text",
+      "source": {
+        "file": "main.rs",
+        "line": 41
+      },
+      "inline_frames": [
+        {
+          "name": "rust_concurrency::sensor_task",
+          "linkage_name": "_RNvCsl8v9BujxlrE_16rust_concurrency11sensor_task",
+          "call_site": {
+            "file": "main.rs",
+            "line": 42,
+            "column": 23
+          },
+          "low": "0x80005fc",
+          "high": "0x800061c",
+          "depth": 4
+        },
+        {
+          "name": "<embassy_executor::raw::TaskPool<rust_concurrency::__sensor_task_task::__sensor_task_task_inner_function::{closure#0}, 1usize>>::_spawn_async_fn::<rust_concurrency::sensor_task::{closure#0}>",
+          "linkage_name": "_RINvMs3_NtCs8y48w7Vmnxv_16embassy_executor3rawINtB6_8TaskPoolNCNvNvCsl8v9BujxlrE_16rust_concurrency18___sensor_task_task33___sensor_task_task_inner_function0Kj1_E15__spawn_async_fnNCNvB13_11sensor_task0EB13_",
+          "call_site": {
+            "file": "main.rs",
+            "line": 26,
+            "column": 1
+          },
+          "low": "0x80005fc",
+          "high": "0x800061c",
+          "depth": 5
+        },
+        {
+          "name": "<embassy_executor::raw::TaskPool<rust_concurrency::__sensor_task_task::__sensor_task_task_inner_function::{closure#0}, 1usize>>::spawn_impl::<rust_concurrency::sensor_task::{closure#0}, rust_concurrency::sensor_task::{closure#0}>",
+          "linkage_name": "_RINvMs3_NtCs8y48w7Vmnxv_16embassy_executor3rawINtB6_8TaskPoolNCNvNvCsl8v9BujxlrE_16rust_concurrency18___sensor_task_task33___sensor_task_task_inner_function0Kj1_E10spawn_implNCNvB13_11sensor_task0B2M_EB13_",
+          "call_site": {
+            "file": "src/raw/mod.rs",
+            "line": 404,
+            "column": 14
+          },
+          "low": "0x80005fc",
+          "high": "0x800061c",
+          "depth": 6
+        },
+        {
+          "name": "<core::slice::iter::Iter<embassy_executor::raw::TaskStorage<rust_concurrency::__sensor_task_task::__sensor_task_task_inner_function::{closure#0}>> as core::iter::traits::iterator::Iterator>::find_map::<embassy_executor::raw::AvailableTask<rust_concurrency::__sensor_task_task::__sensor_task_task_inner_function::{closure#0}>, <embassy_executor::raw::AvailableTask<rust_concurrency::__sensor_task_task::__sensor_task_task_inner_function::{closure#0}>>::claim>",
+          "linkage_name": "_RINvXs2J_NtNtCsdBg9YmddVZT_4core5slice4iterINtB7_4IterINtNtCs8y48w7Vmnxv_16embassy_executor3raw11TaskStorageNCNvNvCsl8v9BujxlrE_16rust_concurrency18___sensor_task_task33___sensor_task_task_inner_function0EENtNtNtNtBb_4iter6traits8iterator8Iterator8find_mapINtBT_13AvailableTaskB1I_ENvMs2_BT_B46_5claimEB1O_",
+          "call_site": {
+            "file": "src/raw/mod.rs",
+            "line": 373,
+            "column": 32
+          },
+          "low": "0x80005fc",
+          "high": "0x800060e",
+          "depth": 7
+        },
+        {
+          "name": "<<embassy_executor::raw::AvailableTask<rust_concurrency::__sensor_task_task::__sensor_task_task_inner_function::{closure#0}>>::claim as core::ops::function::FnMut<(&embassy_executor::raw::TaskStorage<rust_concurrency::__sensor_task_task::__sensor_task_task_inner_function::{closure#0}>,)>>::call_mut",
+          "linkage_name": "_RNvYNvMs2_NtCs8y48w7Vmnxv_16embassy_executor3rawINtB8_13AvailableTaskNCNvNvCsl8v9BujxlrE_16rust_concurrency18___sensor_task_task33___sensor_task_task_inner_function0E5claimINtNtNtCsdBg9YmddVZT_4core3ops8function5FnMutTRINtB8_11TaskStorageB15_EEE8call_mutB1b_",
+          "call_site": {
+            "file": "macros.rs",
+            "line": 361,
+            "column": 38
+          },
+          "low": "0x80005fc",
+          "high": "0x800060e",
+          "depth": 8
+        },
+        {
+          "name": "<embassy_executor::raw::AvailableTask<rust_concurrency::__sensor_task_task::__sensor_task_task_inner_function::{closure#0}>>::claim",
+          "linkage_name": "_RNvMs2_NtCs8y48w7Vmnxv_16embassy_executor3rawINtB5_13AvailableTaskNCNvNvCsl8v9BujxlrE_16rust_concurrency18___sensor_task_task33___sensor_task_task_inner_function0E5claimB18_",
+          "call_site": {
+            "file": "function.rs",
+            "line": 166,
+            "column": 5
+          },
+          "low": "0x80005fc",
+          "high": "0x800060e",
+          "depth": 9
+        },
+        {
+          "name": "<embassy_executor::raw::state::State>::spawn",
+          "linkage_name": "_RNvMNtNtCs8y48w7Vmnxv_16embassy_executor3raw5stateNtB2_5State5spawn",
+          "call_site": {
+            "file": "src/raw/mod.rs",
+            "line": 300,
+            "column": 24
+          },
+          "low": "0x80005fc",
+          "high": "0x800060e",
+          "depth": 10
+        },
+        {
+          "name": "<core::sync::atomic::Atomic<u32>>::compare_exchange",
+          "linkage_name": "_RNvMsO_NtNtCsdBg9YmddVZT_4core4sync6atomicINtB5_6AtomicmE16compare_exchange",
+          "call_site": {
+            "file": "src/raw/state_atomics_arm.rs",
+            "line": 47,
+            "column": 14
+          },
+          "low": "0x80005fc",
+          "high": "0x800060e",
+          "depth": 11
+        },
+        {
+          "name": "core::sync::atomic::atomic_compare_exchange::<u32>",
+          "linkage_name": "_RINvNtNtCsdBg9YmddVZT_4core4sync6atomic23atomic_compare_exchangemECsl8v9BujxlrE_16rust_concurrency",
+          "call_site": {
+            "file": "atomic.rs",
+            "line": 3442,
+            "column": 26
+          },
+          "low": "0x80005fc",
+          "high": "0x800060e",
+          "depth": 12
+        },
+        {
+          "name": "<embassy_executor::raw::AvailableTask<rust_concurrency::__sensor_task_task::__sensor_task_task_inner_function::{closure#0}>>::initialize_impl::<rust_concurrency::sensor_task::{closure#0}, rust_concurrency::sensor_task::{closure#0}>",
+          "linkage_name": "_RINvMs2_NtCs8y48w7Vmnxv_16embassy_executor3rawINtB6_13AvailableTaskNCNvNvCsl8v9BujxlrE_16rust_concurrency18___sensor_task_task33___sensor_task_task_inner_function0E15initialize_implNCNvB19_11sensor_task0B2T_EB19_",
+          "call_site": {
+            "file": "src/raw/mod.rs",
+            "line": 374,
+            "column": 35
+          },
+          "low": "0x800060e",
+          "high": "0x800061c",
+          "depth": 8
+        },
+        {
+          "name": "<embassy_executor::raw::util::SyncUnsafeCell<core::option::Option<unsafe fn(embassy_executor::raw::TaskRef)>>>::set",
+          "linkage_name": "_RNvMs1_NtNtCs8y48w7Vmnxv_16embassy_executor3raw4utilINtB5_14SyncUnsafeCellINtNtCsdBg9YmddVZT_4core6option6OptionFUNtB7_7TaskRefEuEE3setCsl8v9BujxlrE_16rust_concurrency",
+          "call_site": {
+            "file": "src/raw/mod.rs",
+            "line": 306,
+            "column": 35
+          },
+          "low": "0x800060e",
+          "high": "0x8000618",
+          "depth": 9
+        },
+        {
+          "name": "<embassy_executor::spawner::Spawner>::spawn::<rust_concurrency::sensor_task::{closure#0}>",
+          "linkage_name": "_RINvMs3_NtCs8y48w7Vmnxv_16embassy_executor7spawnerNtB6_7Spawner5spawnNCNvCsl8v9BujxlrE_16rust_concurrency11sensor_task0EB19_",
+          "call_site": {
+            "file": "main.rs",
+            "line": 43,
+            "column": 17
+          },
+          "low": "0x800061c",
+          "high": "0x80006c2",
+          "depth": 4
+        },
+        {
+          "name": "rust_concurrency::monitor_task",
+          "linkage_name": "_RNvCsl8v9BujxlrE_16rust_concurrency12monitor_task",
+          "call_site": {
+            "file": "main.rs",
+            "line": 45,
+            "column": 23
+          },
+          "low": "0x80006ce",
+          "high": "0x80006ec",
+          "depth": 4
+        },
+        {
+          "name": "<embassy_executor::raw::TaskPool<rust_concurrency::__monitor_task_task::__monitor_task_task_inner_function::{closure#0}, 1usize>>::_spawn_async_fn::<rust_concurrency::monitor_task::{closure#0}>",
+          "linkage_name": "_RINvMs3_NtCs8y48w7Vmnxv_16embassy_executor3rawINtB6_8TaskPoolNCNvNvCsl8v9BujxlrE_16rust_concurrency19___monitor_task_task34___monitor_task_task_inner_function0Kj1_E15__spawn_async_fnNCNvB13_12monitor_task0EB13_",
+          "call_site": {
+            "file": "main.rs",
+            "line": 32,
+            "column": 1
+          },
+          "low": "0x80006ce",
+          "high": "0x80006ec",
+          "depth": 5
+        },
+        {
+          "name": "<embassy_executor::raw::TaskPool<rust_concurrency::__monitor_task_task::__monitor_task_task_inner_function::{closure#0}, 1usize>>::spawn_impl::<rust_concurrency::monitor_task::{closure#0}, rust_concurrency::monitor_task::{closure#0}>",
+          "linkage_name": "_RINvMs3_NtCs8y48w7Vmnxv_16embassy_executor3rawINtB6_8TaskPoolNCNvNvCsl8v9BujxlrE_16rust_concurrency19___monitor_task_task34___monitor_task_task_inner_function0Kj1_E10spawn_implNCNvB13_12monitor_task0B2O_EB13_",
+          "call_site": {
+            "file": "src/raw/mod.rs",
+            "line": 404,
+            "column": 14
+          },
+          "low": "0x80006ce",
+          "high": "0x80006ec",
+          "depth": 6
+        },
+        {
+          "name": "<core::slice::iter::Iter<embassy_executor::raw::TaskStorage<rust_concurrency::__monitor_task_task::__monitor_task_task_inner_function::{closure#0}>> as core::iter::traits::iterator::Iterator>::find_map::<embassy_executor::raw::AvailableTask<rust_concurrency::__monitor_task_task::__monitor_task_task_inner_function::{closure#0}>, <embassy_executor::raw::AvailableTask<rust_concurrency::__monitor_task_task::__monitor_task_task_inner_function::{closure#0}>>::claim>",
+          "linkage_name": "_RINvXs2J_NtNtCsdBg9YmddVZT_4core5slice4iterINtB7_4IterINtNtCs8y48w7Vmnxv_16embassy_executor3raw11TaskStorageNCNvNvCsl8v9BujxlrE_16rust_concurrency19___monitor_task_task34___monitor_task_task_inner_function0EENtNtNtNtBb_4iter6traits8iterator8Iterator8find_mapINtBT_13AvailableTaskB1I_ENvMs2_BT_B48_5claimEB1O_",
+          "call_site": {
+            "file": "src/raw/mod.rs",
+            "line": 373,
+            "column": 32
+          },
+          "low": "0x80006ce",
+          "high": "0x80006de",
+          "depth": 7
+        },
+        {
+          "name": "<<embassy_executor::raw::AvailableTask<rust_concurrency::__monitor_task_task::__monitor_task_task_inner_function::{closure#0}>>::claim as core::ops::function::FnMut<(&embassy_executor::raw::TaskStorage<rust_concurrency::__monitor_task_task::__monitor_task_task_inner_function::{closure#0}>,)>>::call_mut",
+          "linkage_name": "_RNvYNvMs2_NtCs8y48w7Vmnxv_16embassy_executor3rawINtB8_13AvailableTaskNCNvNvCsl8v9BujxlrE_16rust_concurrency19___monitor_task_task34___monitor_task_task_inner_function0E5claimINtNtNtCsdBg9YmddVZT_4core3ops8function5FnMutTRINtB8_11TaskStorageB15_EEE8call_mutB1b_",
+          "call_site": {
+            "file": "macros.rs",
+            "line": 361,
+            "column": 38
+          },
+          "low": "0x80006ce",
+          "high": "0x80006de",
+          "depth": 8
+        },
+        {
+          "name": "<embassy_executor::raw::AvailableTask<rust_concurrency::__monitor_task_task::__monitor_task_task_inner_function::{closure#0}>>::claim",
+          "linkage_name": "_RNvMs2_NtCs8y48w7Vmnxv_16embassy_executor3rawINtB5_13AvailableTaskNCNvNvCsl8v9BujxlrE_16rust_concurrency19___monitor_task_task34___monitor_task_task_inner_function0E5claimB18_",
+          "call_site": {
+            "file": "function.rs",
+            "line": 166,
+            "column": 5
+          },
+          "low": "0x80006ce",
+          "high": "0x80006de",
+          "depth": 9
+        },
+        {
+          "name": "<embassy_executor::raw::state::State>::spawn",
+          "linkage_name": "_RNvMNtNtCs8y48w7Vmnxv_16embassy_executor3raw5stateNtB2_5State5spawn",
+          "call_site": {
+            "file": "src/raw/mod.rs",
+            "line": 300,
+            "column": 24
+          },
+          "low": "0x80006ce",
+          "high": "0x80006de",
+          "depth": 10
+        },
+        {
+          "name": "<core::sync::atomic::Atomic<u32>>::compare_exchange",
+          "linkage_name": "_RNvMsO_NtNtCsdBg9YmddVZT_4core4sync6atomicINtB5_6AtomicmE16compare_exchange",
+          "call_site": {
+            "file": "src/raw/state_atomics_arm.rs",
+            "line": 47,
+            "column": 14
+          },
+          "low": "0x80006ce",
+          "high": "0x80006de",
+          "depth": 11
+        },
+        {
+          "name": "core::sync::atomic::atomic_compare_exchange::<u32>",
+          "linkage_name": "_RINvNtNtCsdBg9YmddVZT_4core4sync6atomic23atomic_compare_exchangemECsl8v9BujxlrE_16rust_concurrency",
+          "call_site": {
+            "file": "atomic.rs",
+            "line": 3442,
+            "column": 26
+          },
+          "low": "0x80006ce",
+          "high": "0x80006de",
+          "depth": 12
+        },
+        {
+          "name": "<embassy_executor::raw::AvailableTask<rust_concurrency::__monitor_task_task::__monitor_task_task_inner_function::{closure#0}>>::initialize_impl::<rust_concurrency::monitor_task::{closure#0}, rust_concurrency::monitor_task::{closure#0}>",
+          "linkage_name": "_RINvMs2_NtCs8y48w7Vmnxv_16embassy_executor3rawINtB6_13AvailableTaskNCNvNvCsl8v9BujxlrE_16rust_concurrency19___monitor_task_task34___monitor_task_task_inner_function0E15initialize_implNCNvB19_12monitor_task0B2V_EB19_",
+          "call_site": {
+            "file": "src/raw/mod.rs",
+            "line": 374,
+            "column": 35
+          },
+          "low": "0x80006de",
+          "high": "0x80006ec",
+          "depth": 8
+        },
+        {
+          "name": "<embassy_executor::raw::util::SyncUnsafeCell<core::option::Option<unsafe fn(embassy_executor::raw::TaskRef)>>>::set",
+          "linkage_name": "_RNvMs1_NtNtCs8y48w7Vmnxv_16embassy_executor3raw4utilINtB5_14SyncUnsafeCellINtNtCsdBg9YmddVZT_4core6option6OptionFUNtB7_7TaskRefEuEE3setCsl8v9BujxlrE_16rust_concurrency",
+          "call_site": {
+            "file": "src/raw/mod.rs",
+            "line": 306,
+            "column": 35
+          },
+          "low": "0x80006de",
+          "high": "0x80006e8",
+          "depth": 9
+        },
+        {
+          "name": "<embassy_executor::spawner::Spawner>::spawn::<rust_concurrency::monitor_task::{closure#0}>",
+          "linkage_name": "_RINvMs3_NtCs8y48w7Vmnxv_16embassy_executor7spawnerNtB6_7Spawner5spawnNCNvCsl8v9BujxlrE_16rust_concurrency12monitor_task0EB19_",
+          "call_site": {
+            "file": "main.rs",
+            "line": 46,
+            "column": 17
+          },
+          "low": "0x80006ec",
+          "high": "0x8000788",
+          "depth": 4
+        },
+        {
+          "name": "<embassy_executor::spawner::Spawner>::spawn::<rust_concurrency::monitor_task::{closure#0}>",
+          "linkage_name": "_RINvMs3_NtCs8y48w7Vmnxv_16embassy_executor7spawnerNtB6_7Spawner5spawnNCNvCsl8v9BujxlrE_16rust_concurrency12monitor_task0EB19_",
+          "call_site": {
+            "file": "main.rs",
+            "line": 46,
+            "column": 17
+          },
+          "low": "0x800078c",
+          "high": "0x800078e",
+          "depth": 4
+        },
+        {
+          "name": "rust_concurrency::sensor_task",
+          "linkage_name": "_RNvCsl8v9BujxlrE_16rust_concurrency11sensor_task",
+          "call_site": {
+            "file": "main.rs",
+            "line": 42,
+            "column": 23
+          },
+          "low": "0x8000790",
+          "high": "0x8000796",
+          "depth": 4
+        },
+        {
+          "name": "<embassy_executor::raw::TaskPool<rust_concurrency::__sensor_task_task::__sensor_task_task_inner_function::{closure#0}, 1usize>>::_spawn_async_fn::<rust_concurrency::sensor_task::{closure#0}>",
+          "linkage_name": "_RINvMs3_NtCs8y48w7Vmnxv_16embassy_executor3rawINtB6_8TaskPoolNCNvNvCsl8v9BujxlrE_16rust_concurrency18___sensor_task_task33___sensor_task_task_inner_function0Kj1_E15__spawn_async_fnNCNvB13_11sensor_task0EB13_",
+          "call_site": {
+            "file": "main.rs",
+            "line": 26,
+            "column": 1
+          },
+          "low": "0x8000790",
+          "high": "0x8000796",
+          "depth": 5
+        },
+        {
+          "name": "<embassy_executor::raw::TaskPool<rust_concurrency::__sensor_task_task::__sensor_task_task_inner_function::{closure#0}, 1usize>>::spawn_impl::<rust_concurrency::sensor_task::{closure#0}, rust_concurrency::sensor_task::{closure#0}>",
+          "linkage_name": "_RINvMs3_NtCs8y48w7Vmnxv_16embassy_executor3rawINtB6_8TaskPoolNCNvNvCsl8v9BujxlrE_16rust_concurrency18___sensor_task_task33___sensor_task_task_inner_function0Kj1_E10spawn_implNCNvB13_11sensor_task0B2M_EB13_",
+          "call_site": {
+            "file": "src/raw/mod.rs",
+            "line": 404,
+            "column": 14
+          },
+          "low": "0x8000790",
+          "high": "0x8000796",
+          "depth": 6
+        },
+        {
+          "name": "<core::slice::iter::Iter<embassy_executor::raw::TaskStorage<rust_concurrency::__sensor_task_task::__sensor_task_task_inner_function::{closure#0}>> as core::iter::traits::iterator::Iterator>::find_map::<embassy_executor::raw::AvailableTask<rust_concurrency::__sensor_task_task::__sensor_task_task_inner_function::{closure#0}>, <embassy_executor::raw::AvailableTask<rust_concurrency::__sensor_task_task::__sensor_task_task_inner_function::{closure#0}>>::claim>",
+          "linkage_name": "_RINvXs2J_NtNtCsdBg9YmddVZT_4core5slice4iterINtB7_4IterINtNtCs8y48w7Vmnxv_16embassy_executor3raw11TaskStorageNCNvNvCsl8v9BujxlrE_16rust_concurrency18___sensor_task_task33___sensor_task_task_inner_function0EENtNtNtNtBb_4iter6traits8iterator8Iterator8find_mapINtBT_13AvailableTaskB1I_ENvMs2_BT_B46_5claimEB1O_",
+          "call_site": {
+            "file": "src/raw/mod.rs",
+            "line": 373,
+            "column": 32
+          },
+          "low": "0x8000790",
+          "high": "0x8000794",
+          "depth": 7
+        },
+        {
+          "name": "<<embassy_executor::raw::AvailableTask<rust_concurrency::__sensor_task_task::__sensor_task_task_inner_function::{closure#0}>>::claim as core::ops::function::FnMut<(&embassy_executor::raw::TaskStorage<rust_concurrency::__sensor_task_task::__sensor_task_task_inner_function::{closure#0}>,)>>::call_mut",
+          "linkage_name": "_RNvYNvMs2_NtCs8y48w7Vmnxv_16embassy_executor3rawINtB8_13AvailableTaskNCNvNvCsl8v9BujxlrE_16rust_concurrency18___sensor_task_task33___sensor_task_task_inner_function0E5claimINtNtNtCsdBg9YmddVZT_4core3ops8function5FnMutTRINtB8_11TaskStorageB15_EEE8call_mutB1b_",
+          "call_site": {
+            "file": "macros.rs",
+            "line": 361,
+            "column": 38
+          },
+          "low": "0x8000790",
+          "high": "0x8000794",
+          "depth": 8
+        },
+        {
+          "name": "<embassy_executor::raw::AvailableTask<rust_concurrency::__sensor_task_task::__sensor_task_task_inner_function::{closure#0}>>::claim",
+          "linkage_name": "_RNvMs2_NtCs8y48w7Vmnxv_16embassy_executor3rawINtB5_13AvailableTaskNCNvNvCsl8v9BujxlrE_16rust_concurrency18___sensor_task_task33___sensor_task_task_inner_function0E5claimB18_",
+          "call_site": {
+            "file": "function.rs",
+            "line": 166,
+            "column": 5
+          },
+          "low": "0x8000790",
+          "high": "0x8000794",
+          "depth": 9
+        },
+        {
+          "name": "<embassy_executor::raw::state::State>::spawn",
+          "linkage_name": "_RNvMNtNtCs8y48w7Vmnxv_16embassy_executor3raw5stateNtB2_5State5spawn",
+          "call_site": {
+            "file": "src/raw/mod.rs",
+            "line": 300,
+            "column": 24
+          },
+          "low": "0x8000790",
+          "high": "0x8000794",
+          "depth": 10
+        },
+        {
+          "name": "<core::sync::atomic::Atomic<u32>>::compare_exchange",
+          "linkage_name": "_RNvMsO_NtNtCsdBg9YmddVZT_4core4sync6atomicINtB5_6AtomicmE16compare_exchange",
+          "call_site": {
+            "file": "src/raw/state_atomics_arm.rs",
+            "line": 47,
+            "column": 14
+          },
+          "low": "0x8000790",
+          "high": "0x8000794",
+          "depth": 11
+        },
+        {
+          "name": "core::sync::atomic::atomic_compare_exchange::<u32>",
+          "linkage_name": "_RINvNtNtCsdBg9YmddVZT_4core4sync6atomic23atomic_compare_exchangemECsl8v9BujxlrE_16rust_concurrency",
+          "call_site": {
+            "file": "atomic.rs",
+            "line": 3442,
+            "column": 26
+          },
+          "low": "0x8000790",
+          "high": "0x8000794",
+          "depth": 12
+        },
+        {
+          "name": "rust_concurrency::monitor_task",
+          "linkage_name": "_RNvCsl8v9BujxlrE_16rust_concurrency12monitor_task",
+          "call_site": {
+            "file": "main.rs",
+            "line": 45,
+            "column": 23
+          },
+          "low": "0x8000796",
+          "high": "0x800079a",
+          "depth": 4
+        },
+        {
+          "name": "<embassy_executor::raw::TaskPool<rust_concurrency::__monitor_task_task::__monitor_task_task_inner_function::{closure#0}, 1usize>>::_spawn_async_fn::<rust_concurrency::monitor_task::{closure#0}>",
+          "linkage_name": "_RINvMs3_NtCs8y48w7Vmnxv_16embassy_executor3rawINtB6_8TaskPoolNCNvNvCsl8v9BujxlrE_16rust_concurrency19___monitor_task_task34___monitor_task_task_inner_function0Kj1_E15__spawn_async_fnNCNvB13_12monitor_task0EB13_",
+          "call_site": {
+            "file": "main.rs",
+            "line": 32,
+            "column": 1
+          },
+          "low": "0x8000796",
+          "high": "0x800079a",
+          "depth": 5
+        },
+        {
+          "name": "<embassy_executor::raw::TaskPool<rust_concurrency::__monitor_task_task::__monitor_task_task_inner_function::{closure#0}, 1usize>>::spawn_impl::<rust_concurrency::monitor_task::{closure#0}, rust_concurrency::monitor_task::{closure#0}>",
+          "linkage_name": "_RINvMs3_NtCs8y48w7Vmnxv_16embassy_executor3rawINtB6_8TaskPoolNCNvNvCsl8v9BujxlrE_16rust_concurrency19___monitor_task_task34___monitor_task_task_inner_function0Kj1_E10spawn_implNCNvB13_12monitor_task0B2O_EB13_",
+          "call_site": {
+            "file": "src/raw/mod.rs",
+            "line": 404,
+            "column": 14
+          },
+          "low": "0x8000796",
+          "high": "0x800079a",
+          "depth": 6
+        },
+        {
+          "name": "<core::slice::iter::Iter<embassy_executor::raw::TaskStorage<rust_concurrency::__monitor_task_task::__monitor_task_task_inner_function::{closure#0}>> as core::iter::traits::iterator::Iterator>::find_map::<embassy_executor::raw::AvailableTask<rust_concurrency::__monitor_task_task::__monitor_task_task_inner_function::{closure#0}>, <embassy_executor::raw::AvailableTask<rust_concurrency::__monitor_task_task::__monitor_task_task_inner_function::{closure#0}>>::claim>",
+          "linkage_name": "_RINvXs2J_NtNtCsdBg9YmddVZT_4core5slice4iterINtB7_4IterINtNtCs8y48w7Vmnxv_16embassy_executor3raw11TaskStorageNCNvNvCsl8v9BujxlrE_16rust_concurrency19___monitor_task_task34___monitor_task_task_inner_function0EENtNtNtNtBb_4iter6traits8iterator8Iterator8find_mapINtBT_13AvailableTaskB1I_ENvMs2_BT_B48_5claimEB1O_",
+          "call_site": {
+            "file": "src/raw/mod.rs",
+            "line": 373,
+            "column": 32
+          },
+          "low": "0x8000796",
+          "high": "0x800079a",
+          "depth": 7
+        },
+        {
+          "name": "<<embassy_executor::raw::AvailableTask<rust_concurrency::__monitor_task_task::__monitor_task_task_inner_function::{closure#0}>>::claim as core::ops::function::FnMut<(&embassy_executor::raw::TaskStorage<rust_concurrency::__monitor_task_task::__monitor_task_task_inner_function::{closure#0}>,)>>::call_mut",
+          "linkage_name": "_RNvYNvMs2_NtCs8y48w7Vmnxv_16embassy_executor3rawINtB8_13AvailableTaskNCNvNvCsl8v9BujxlrE_16rust_concurrency19___monitor_task_task34___monitor_task_task_inner_function0E5claimINtNtNtCsdBg9YmddVZT_4core3ops8function5FnMutTRINtB8_11TaskStorageB15_EEE8call_mutB1b_",
+          "call_site": {
+            "file": "macros.rs",
+            "line": 361,
+            "column": 38
+          },
+          "low": "0x8000796",
+          "high": "0x800079a",
+          "depth": 8
+        },
+        {
+          "name": "<embassy_executor::raw::AvailableTask<rust_concurrency::__monitor_task_task::__monitor_task_task_inner_function::{closure#0}>>::claim",
+          "linkage_name": "_RNvMs2_NtCs8y48w7Vmnxv_16embassy_executor3rawINtB5_13AvailableTaskNCNvNvCsl8v9BujxlrE_16rust_concurrency19___monitor_task_task34___monitor_task_task_inner_function0E5claimB18_",
+          "call_site": {
+            "file": "function.rs",
+            "line": 166,
+            "column": 5
+          },
+          "low": "0x8000796",
+          "high": "0x800079a",
+          "depth": 9
+        },
+        {
+          "name": "<embassy_executor::raw::state::State>::spawn",
+          "linkage_name": "_RNvMNtNtCs8y48w7Vmnxv_16embassy_executor3raw5stateNtB2_5State5spawn",
+          "call_site": {
+            "file": "src/raw/mod.rs",
+            "line": 300,
+            "column": 24
+          },
+          "low": "0x8000796",
+          "high": "0x800079a",
+          "depth": 10
+        },
+        {
+          "name": "<core::sync::atomic::Atomic<u32>>::compare_exchange",
+          "linkage_name": "_RNvMsO_NtNtCsdBg9YmddVZT_4core4sync6atomicINtB5_6AtomicmE16compare_exchange",
+          "call_site": {
+            "file": "src/raw/state_atomics_arm.rs",
+            "line": 47,
+            "column": 14
+          },
+          "low": "0x8000796",
+          "high": "0x800079a",
+          "depth": 11
+        },
+        {
+          "name": "core::sync::atomic::atomic_compare_exchange::<u32>",
+          "linkage_name": "_RINvNtNtCsdBg9YmddVZT_4core4sync6atomic23atomic_compare_exchangemECsl8v9BujxlrE_16rust_concurrency",
+          "call_site": {
+            "file": "atomic.rs",
+            "line": 3442,
+            "column": 26
+          },
+          "low": "0x8000796",
+          "high": "0x800079a",
+          "depth": 12
+        }
+      ],
+      "entry": "bb:0x80005ea",
+      "blocks": [
+        {
+          "id": "bb:0x80005ea",
+          "address": "0x80005ea",
+          "size": 18,
+          "instructions": [
+            {
+              "address": "0x80005ea",
+              "size": 2,
+              "bytes": "b0b5",
+              "mnemonic": "push",
+              "operands": "{r4, r5, r7, lr}",
+              "text": "push {r4, r5, r7, lr}",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "write",
+                  "width": 4,
+                  "resolution": "unresolved",
+                  "base": "sp",
+                  "disp": 0
+                }
+              ],
+              "source": {
+                "file": "main.rs",
+                "line": 41
+              }
+            },
+            {
+              "address": "0x80005ec",
+              "size": 2,
+              "bytes": "02af",
+              "mnemonic": "add",
+              "operands": "r7, sp, #8",
+              "text": "add r7, sp, #8",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "main.rs",
+                "line": 41
+              }
+            },
+            {
+              "address": "0x80005ee",
+              "size": 2,
+              "bytes": "0446",
+              "mnemonic": "mov",
+              "operands": "r4, r0",
+              "text": "mov r4, r0",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "main.rs",
+                "line": 41
+              }
+            },
+            {
+              "address": "0x80005f0",
+              "size": 4,
+              "bytes": "40f20005",
+              "mnemonic": "movw",
+              "operands": "r5, #0",
+              "text": "movw r5, #0",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "main.rs",
+                "line": 41
+              }
+            },
+            {
+              "address": "0x80005f4",
+              "size": 4,
+              "bytes": "c2f20005",
+              "mnemonic": "movt",
+              "operands": "r5, #0x2000",
+              "text": "movt r5, #0x2000",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "main.rs",
+                "line": 41
+              }
+            },
+            {
+              "address": "0x80005f8",
+              "size": 4,
+              "bytes": "40f20110",
+              "mnemonic": "movw",
+              "operands": "r0, #0x101",
+              "text": "movw r0, #0x101",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "main.rs",
+                "line": 41
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 6.0,
+            "max": 9.0
+          },
+          "terminator": "fallthrough"
+        },
+        {
+          "id": "bb:0x80005fc",
+          "address": "0x80005fc",
+          "size": 10,
+          "instructions": [
+            {
+              "address": "0x80005fc",
+              "size": 4,
+              "bytes": "55e8001f",
+              "mnemonic": "ldrex",
+              "operands": "r1, [r5]",
+              "text": "ldrex r1, [r5]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "read",
+                  "address": "0x20000000",
+                  "width": 4,
+                  "resolution": "register",
+                  "base": "r5",
+                  "disp": 0
+                }
+              ],
+              "source": {
+                "file": "atomic.rs",
+                "line": 4399,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x8000600",
+              "size": 2,
+              "bytes": "0029",
+              "mnemonic": "cmp",
+              "operands": "r1, #0",
+              "text": "cmp r1, #0",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4399,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x8000602",
+              "size": 4,
+              "bytes": "40f0c580",
+              "mnemonic": "bne.w",
+              "operands": "#0x8000790",
+              "text": "bne.w #0x8000790",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": true,
+              "direct_target": "0x8000790",
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4399,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 4.0,
+            "max": 6.0
+          },
+          "terminator": "branch"
+        },
+        {
+          "id": "bb:0x8000606",
+          "address": "0x8000606",
+          "size": 8,
+          "instructions": [
+            {
+              "address": "0x8000606",
+              "size": 4,
+              "bytes": "45e80001",
+              "mnemonic": "strex",
+              "operands": "r1, r0, [r5]",
+              "text": "strex r1, r0, [r5]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "write",
+                  "address": "0x20000000",
+                  "width": 4,
+                  "resolution": "register",
+                  "base": "r5",
+                  "disp": 0
+                }
+              ],
+              "source": {
+                "file": "atomic.rs",
+                "line": 4399,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x800060a",
+              "size": 2,
+              "bytes": "0029",
+              "mnemonic": "cmp",
+              "operands": "r1, #0",
+              "text": "cmp r1, #0",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4399,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x800060c",
+              "size": 2,
+              "bytes": "f6d1",
+              "mnemonic": "bne",
+              "operands": "#0x80005fc",
+              "text": "bne #0x80005fc",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": true,
+              "direct_target": "0x80005fc",
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4399,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 3.0,
+            "max": 5.0
+          },
+          "terminator": "branch"
+        },
+        {
+          "id": "bb:0x800060e",
+          "address": "0x800060e",
+          "size": 14,
+          "instructions": [
+            {
+              "address": "0x800060e",
+              "size": 4,
+              "bytes": "40f65d00",
+              "mnemonic": "movw",
+              "operands": "r0, #0x85d",
+              "text": "movw r0, #0x85d",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "src/raw/util.rs",
+                "line": 48,
+                "column": 9
+              }
+            },
+            {
+              "address": "0x8000612",
+              "size": 4,
+              "bytes": "c0f60000",
+              "mnemonic": "movt",
+              "operands": "r0, #0x800",
+              "text": "movt r0, #0x800",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "src/raw/util.rs",
+                "line": 48,
+                "column": 9
+              }
+            },
+            {
+              "address": "0x8000616",
+              "size": 2,
+              "bytes": "e860",
+              "mnemonic": "str",
+              "operands": "r0, [r5, #0xc]",
+              "text": "str r0, [r5, #0xc]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "write",
+                  "address": "0x2000000c",
+                  "width": 4,
+                  "resolution": "register",
+                  "base": "r5",
+                  "disp": 12
+                }
+              ],
+              "source": {
+                "file": "src/raw/util.rs",
+                "line": 48,
+                "column": 9
+              }
+            },
+            {
+              "address": "0x8000618",
+              "size": 4,
+              "bytes": "fff72bff",
+              "mnemonic": "bl",
+              "operands": "#0x8000472",
+              "text": "bl #0x8000472",
+              "is_call": true,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": "0x8000472",
+              "indirect": null,
+              "source": {
+                "file": "src/raw/mod.rs",
+                "line": 307,
+                "column": 30
+              }
+            }
+          ],
+          "calls": [
+            {
+              "site": "0x8000618",
+              "target": "0x8000472",
+              "target_function": "fn:0x8000472",
+              "target_name": "<embassy_executor::raw::util::UninitCell<rust_concurrency::__sensor_task_task::__sensor_task_task_inner_function::{closure#0}>>::write_in_place::<rust_concurrency::sensor_task::{closure#0}>",
+              "direct": true,
+              "tail": false,
+              "conditional": false,
+              "heuristic": false,
+              "unresolved": false
+            }
+          ],
+          "cycles": {
+            "min": 4.0,
+            "max": 6.0
+          },
+          "terminator": "call"
+        },
+        {
+          "id": "bb:0x800061c",
+          "address": "0x800061c",
+          "size": 4,
+          "instructions": [
+            {
+              "address": "0x800061c",
+              "size": 2,
+              "bytes": "ac60",
+              "mnemonic": "str",
+              "operands": "r4, [r5, #8]",
+              "text": "str r4, [r5, #8]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "write",
+                  "address": "0x20000008",
+                  "width": 4,
+                  "resolution": "register",
+                  "base": "r5",
+                  "disp": 8
+                }
+              ],
+              "source": {
+                "file": "atomic.rs",
+                "line": 4303,
+                "column": 24
+              }
+            },
+            {
+              "address": "0x800061e",
+              "size": 2,
+              "bytes": "2068",
+              "mnemonic": "ldr",
+              "operands": "r0, [r4]",
+              "text": "ldr r0, [r4]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "read",
+                  "width": 4,
+                  "resolution": "unresolved",
+                  "base": "r4",
+                  "disp": 0
+                }
+              ],
+              "source": {
+                "file": "atomic.rs",
+                "line": 4319,
+                "column": 24
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 3.0,
+            "max": 3.0
+          },
+          "terminator": "fallthrough"
+        },
+        {
+          "id": "bb:0x8000620",
+          "address": "0x8000620",
+          "size": 10,
+          "instructions": [
+            {
+              "address": "0x8000620",
+              "size": 2,
+              "bytes": "6860",
+              "mnemonic": "str",
+              "operands": "r0, [r5, #4]",
+              "text": "str r0, [r5, #4]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "write",
+                  "address": "0x20000004",
+                  "width": 4,
+                  "resolution": "register",
+                  "base": "r5",
+                  "disp": 4
+                }
+              ],
+              "source": {
+                "file": "src/stack.rs",
+                "line": 135,
+                "column": 21
+              }
+            },
+            {
+              "address": "0x8000622",
+              "size": 4,
+              "bytes": "54e8001f",
+              "mnemonic": "ldrex",
+              "operands": "r1, [r4]",
+              "text": "ldrex r1, [r4]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "read",
+                  "width": 4,
+                  "resolution": "unresolved",
+                  "base": "r4",
+                  "disp": 0
+                }
+              ],
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x8000626",
+              "size": 2,
+              "bytes": "8142",
+              "mnemonic": "cmp",
+              "operands": "r1, r0",
+              "text": "cmp r1, r0",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x8000628",
+              "size": 2,
+              "bytes": "34d1",
+              "mnemonic": "bne",
+              "operands": "#0x8000694",
+              "text": "bne #0x8000694",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": true,
+              "direct_target": "0x8000694",
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 5.0,
+            "max": 7.0
+          },
+          "terminator": "branch"
+        },
+        {
+          "id": "bb:0x800062a",
+          "address": "0x800062a",
+          "size": 10,
+          "instructions": [
+            {
+              "address": "0x800062a",
+              "size": 4,
+              "bytes": "bff35f8f",
+              "mnemonic": "dmb",
+              "operands": "sy",
+              "text": "dmb sy",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x800062e",
+              "size": 4,
+              "bytes": "44e80050",
+              "mnemonic": "strex",
+              "operands": "r0, r5, [r4]",
+              "text": "strex r0, r5, [r4]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "write",
+                  "width": 4,
+                  "resolution": "unresolved",
+                  "base": "r4",
+                  "disp": 0
+                }
+              ],
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x8000632",
+              "size": 2,
+              "bytes": "88bb",
+              "mnemonic": "cbnz",
+              "operands": "r0, #0x8000698",
+              "text": "cbnz r0, #0x8000698",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": true,
+              "direct_target": "0x8000698",
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 3.0,
+            "max": 5.0
+          },
+          "terminator": "branch"
+        },
+        {
+          "id": "bb:0x8000634",
+          "address": "0x8000634",
+          "size": 2,
+          "instructions": [
+            {
+              "address": "0x8000634",
+              "size": 2,
+              "bytes": "0120",
+              "mnemonic": "movs",
+              "operands": "r0, #1",
+              "text": "movs r0, #1",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": null
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 1.0,
+            "max": 1.0
+          },
+          "terminator": "fallthrough"
+        },
+        {
+          "id": "bb:0x8000636",
+          "address": "0x8000636",
+          "size": 6,
+          "instructions": [
+            {
+              "address": "0x8000636",
+              "size": 4,
+              "bytes": "bff35f8f",
+              "mnemonic": "dmb",
+              "operands": "sy",
+              "text": "dmb sy",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x800063a",
+              "size": 2,
+              "bytes": "d8bb",
+              "mnemonic": "cbnz",
+              "operands": "r0, #0x80006b4",
+              "text": "cbnz r0, #0x80006b4",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": true,
+              "direct_target": "0x80006b4",
+              "indirect": null,
+              "source": {
+                "file": "src/stack.rs",
+                "line": 138,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 2.0,
+            "max": 4.0
+          },
+          "terminator": "branch"
+        },
+        {
+          "id": "bb:0x800063c",
+          "address": "0x800063c",
+          "size": 10,
+          "instructions": [
+            {
+              "address": "0x800063c",
+              "size": 2,
+              "bytes": "6960",
+              "mnemonic": "str",
+              "operands": "r1, [r5, #4]",
+              "text": "str r1, [r5, #4]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "write",
+                  "address": "0x20000004",
+                  "width": 4,
+                  "resolution": "register",
+                  "base": "r5",
+                  "disp": 4
+                }
+              ],
+              "source": {
+                "file": "src/stack.rs",
+                "line": 135,
+                "column": 21
+              }
+            },
+            {
+              "address": "0x800063e",
+              "size": 4,
+              "bytes": "54e8000f",
+              "mnemonic": "ldrex",
+              "operands": "r0, [r4]",
+              "text": "ldrex r0, [r4]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "read",
+                  "width": 4,
+                  "resolution": "unresolved",
+                  "base": "r4",
+                  "disp": 0
+                }
+              ],
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x8000642",
+              "size": 2,
+              "bytes": "8842",
+              "mnemonic": "cmp",
+              "operands": "r0, r1",
+              "text": "cmp r0, r1",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x8000644",
+              "size": 2,
+              "bytes": "2ad1",
+              "mnemonic": "bne",
+              "operands": "#0x800069c",
+              "text": "bne #0x800069c",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": true,
+              "direct_target": "0x800069c",
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 5.0,
+            "max": 7.0
+          },
+          "terminator": "branch"
+        },
+        {
+          "id": "bb:0x8000646",
+          "address": "0x8000646",
+          "size": 10,
+          "instructions": [
+            {
+              "address": "0x8000646",
+              "size": 4,
+              "bytes": "bff35f8f",
+              "mnemonic": "dmb",
+              "operands": "sy",
+              "text": "dmb sy",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x800064a",
+              "size": 4,
+              "bytes": "44e80051",
+              "mnemonic": "strex",
+              "operands": "r1, r5, [r4]",
+              "text": "strex r1, r5, [r4]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "write",
+                  "width": 4,
+                  "resolution": "unresolved",
+                  "base": "r4",
+                  "disp": 0
+                }
+              ],
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x800064e",
+              "size": 2,
+              "bytes": "39bb",
+              "mnemonic": "cbnz",
+              "operands": "r1, #0x80006a0",
+              "text": "cbnz r1, #0x80006a0",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": true,
+              "direct_target": "0x80006a0",
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 3.0,
+            "max": 5.0
+          },
+          "terminator": "branch"
+        },
+        {
+          "id": "bb:0x8000650",
+          "address": "0x8000650",
+          "size": 2,
+          "instructions": [
+            {
+              "address": "0x8000650",
+              "size": 2,
+              "bytes": "0121",
+              "mnemonic": "movs",
+              "operands": "r1, #1",
+              "text": "movs r1, #1",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": null
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 1.0,
+            "max": 1.0
+          },
+          "terminator": "fallthrough"
+        },
+        {
+          "id": "bb:0x8000652",
+          "address": "0x8000652",
+          "size": 6,
+          "instructions": [
+            {
+              "address": "0x8000652",
+              "size": 4,
+              "bytes": "bff35f8f",
+              "mnemonic": "dmb",
+              "operands": "sy",
+              "text": "dmb sy",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x8000656",
+              "size": 2,
+              "bytes": "71bb",
+              "mnemonic": "cbnz",
+              "operands": "r1, #0x80006b6",
+              "text": "cbnz r1, #0x80006b6",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": true,
+              "direct_target": "0x80006b6",
+              "indirect": null,
+              "source": {
+                "file": "src/stack.rs",
+                "line": 138,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 2.0,
+            "max": 4.0
+          },
+          "terminator": "branch"
+        },
+        {
+          "id": "bb:0x8000658",
+          "address": "0x8000658",
+          "size": 10,
+          "instructions": [
+            {
+              "address": "0x8000658",
+              "size": 2,
+              "bytes": "6860",
+              "mnemonic": "str",
+              "operands": "r0, [r5, #4]",
+              "text": "str r0, [r5, #4]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "write",
+                  "address": "0x20000004",
+                  "width": 4,
+                  "resolution": "register",
+                  "base": "r5",
+                  "disp": 4
+                }
+              ],
+              "source": {
+                "file": "src/stack.rs",
+                "line": 135,
+                "column": 21
+              }
+            },
+            {
+              "address": "0x800065a",
+              "size": 4,
+              "bytes": "54e8001f",
+              "mnemonic": "ldrex",
+              "operands": "r1, [r4]",
+              "text": "ldrex r1, [r4]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "read",
+                  "width": 4,
+                  "resolution": "unresolved",
+                  "base": "r4",
+                  "disp": 0
+                }
+              ],
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x800065e",
+              "size": 2,
+              "bytes": "8142",
+              "mnemonic": "cmp",
+              "operands": "r1, r0",
+              "text": "cmp r1, r0",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x8000660",
+              "size": 2,
+              "bytes": "20d1",
+              "mnemonic": "bne",
+              "operands": "#0x80006a4",
+              "text": "bne #0x80006a4",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": true,
+              "direct_target": "0x80006a4",
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 5.0,
+            "max": 7.0
+          },
+          "terminator": "branch"
+        },
+        {
+          "id": "bb:0x8000662",
+          "address": "0x8000662",
+          "size": 10,
+          "instructions": [
+            {
+              "address": "0x8000662",
+              "size": 4,
+              "bytes": "bff35f8f",
+              "mnemonic": "dmb",
+              "operands": "sy",
+              "text": "dmb sy",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x8000666",
+              "size": 4,
+              "bytes": "44e80050",
+              "mnemonic": "strex",
+              "operands": "r0, r5, [r4]",
+              "text": "strex r0, r5, [r4]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "write",
+                  "width": 4,
+                  "resolution": "unresolved",
+                  "base": "r4",
+                  "disp": 0
+                }
+              ],
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x800066a",
+              "size": 2,
+              "bytes": "e8b9",
+              "mnemonic": "cbnz",
+              "operands": "r0, #0x80006a8",
+              "text": "cbnz r0, #0x80006a8",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": true,
+              "direct_target": "0x80006a8",
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 3.0,
+            "max": 5.0
+          },
+          "terminator": "branch"
+        },
+        {
+          "id": "bb:0x800066c",
+          "address": "0x800066c",
+          "size": 2,
+          "instructions": [
+            {
+              "address": "0x800066c",
+              "size": 2,
+              "bytes": "0120",
+              "mnemonic": "movs",
+              "operands": "r0, #1",
+              "text": "movs r0, #1",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": null
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 1.0,
+            "max": 1.0
+          },
+          "terminator": "fallthrough"
+        },
+        {
+          "id": "bb:0x800066e",
+          "address": "0x800066e",
+          "size": 6,
+          "instructions": [
+            {
+              "address": "0x800066e",
+              "size": 4,
+              "bytes": "bff35f8f",
+              "mnemonic": "dmb",
+              "operands": "sy",
+              "text": "dmb sy",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x8000672",
+              "size": 2,
+              "bytes": "18bb",
+              "mnemonic": "cbnz",
+              "operands": "r0, #0x80006bc",
+              "text": "cbnz r0, #0x80006bc",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": true,
+              "direct_target": "0x80006bc",
+              "indirect": null,
+              "source": {
+                "file": "src/stack.rs",
+                "line": 138,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 2.0,
+            "max": 4.0
+          },
+          "terminator": "branch"
+        },
+        {
+          "id": "bb:0x8000674",
+          "address": "0x8000674",
+          "size": 10,
+          "instructions": [
+            {
+              "address": "0x8000674",
+              "size": 2,
+              "bytes": "6960",
+              "mnemonic": "str",
+              "operands": "r1, [r5, #4]",
+              "text": "str r1, [r5, #4]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "write",
+                  "address": "0x20000004",
+                  "width": 4,
+                  "resolution": "register",
+                  "base": "r5",
+                  "disp": 4
+                }
+              ],
+              "source": {
+                "file": "src/stack.rs",
+                "line": 135,
+                "column": 21
+              }
+            },
+            {
+              "address": "0x8000676",
+              "size": 4,
+              "bytes": "54e8000f",
+              "mnemonic": "ldrex",
+              "operands": "r0, [r4]",
+              "text": "ldrex r0, [r4]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "read",
+                  "width": 4,
+                  "resolution": "unresolved",
+                  "base": "r4",
+                  "disp": 0
+                }
+              ],
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x800067a",
+              "size": 2,
+              "bytes": "8842",
+              "mnemonic": "cmp",
+              "operands": "r0, r1",
+              "text": "cmp r0, r1",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x800067c",
+              "size": 2,
+              "bytes": "16d1",
+              "mnemonic": "bne",
+              "operands": "#0x80006ac",
+              "text": "bne #0x80006ac",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": true,
+              "direct_target": "0x80006ac",
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 5.0,
+            "max": 7.0
+          },
+          "terminator": "branch"
+        },
+        {
+          "id": "bb:0x800067e",
+          "address": "0x800067e",
+          "size": 10,
+          "instructions": [
+            {
+              "address": "0x800067e",
+              "size": 4,
+              "bytes": "bff35f8f",
+              "mnemonic": "dmb",
+              "operands": "sy",
+              "text": "dmb sy",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x8000682",
+              "size": 4,
+              "bytes": "44e80051",
+              "mnemonic": "strex",
+              "operands": "r1, r5, [r4]",
+              "text": "strex r1, r5, [r4]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "write",
+                  "width": 4,
+                  "resolution": "unresolved",
+                  "base": "r4",
+                  "disp": 0
+                }
+              ],
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x8000686",
+              "size": 2,
+              "bytes": "99b9",
+              "mnemonic": "cbnz",
+              "operands": "r1, #0x80006b0",
+              "text": "cbnz r1, #0x80006b0",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": true,
+              "direct_target": "0x80006b0",
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 3.0,
+            "max": 5.0
+          },
+          "terminator": "branch"
+        },
+        {
+          "id": "bb:0x8000688",
+          "address": "0x8000688",
+          "size": 2,
+          "instructions": [
+            {
+              "address": "0x8000688",
+              "size": 2,
+              "bytes": "0121",
+              "mnemonic": "movs",
+              "operands": "r1, #1",
+              "text": "movs r1, #1",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": null
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 1.0,
+            "max": 1.0
+          },
+          "terminator": "fallthrough"
+        },
+        {
+          "id": "bb:0x800068a",
+          "address": "0x800068a",
+          "size": 8,
+          "instructions": [
+            {
+              "address": "0x800068a",
+              "size": 4,
+              "bytes": "bff35f8f",
+              "mnemonic": "dmb",
+              "operands": "sy",
+              "text": "dmb sy",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x800068e",
+              "size": 2,
+              "bytes": "0029",
+              "mnemonic": "cmp",
+              "operands": "r1, #0",
+              "text": "cmp r1, #0",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "src/stack.rs",
+                "line": 138,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x8000690",
+              "size": 2,
+              "bytes": "c6d0",
+              "mnemonic": "beq",
+              "operands": "#0x8000620",
+              "text": "beq #0x8000620",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": true,
+              "direct_target": "0x8000620",
+              "indirect": null,
+              "source": {
+                "file": "src/stack.rs",
+                "line": 138,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 3.0,
+            "max": 5.0
+          },
+          "terminator": "branch"
+        },
+        {
+          "id": "bb:0x8000692",
+          "address": "0x8000692",
+          "size": 2,
+          "instructions": [
+            {
+              "address": "0x8000692",
+              "size": 2,
+              "bytes": "10e0",
+              "mnemonic": "b",
+              "operands": "#0x80006b6",
+              "text": "b #0x80006b6",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": "0x80006b6",
+              "indirect": null,
+              "source": {
+                "file": "src/stack.rs",
+                "line": 138,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 1.0,
+            "max": 3.0
+          },
+          "terminator": "jump"
+        },
+        {
+          "id": "bb:0x8000694",
+          "address": "0x8000694",
+          "size": 4,
+          "instructions": [
+            {
+              "address": "0x8000694",
+              "size": 4,
+              "bytes": "bff32f8f",
+              "mnemonic": "clrex",
+              "operands": "",
+              "text": "clrex",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 1.0,
+            "max": 1.0
+          },
+          "terminator": "fallthrough"
+        },
+        {
+          "id": "bb:0x8000698",
+          "address": "0x8000698",
+          "size": 4,
+          "instructions": [
+            {
+              "address": "0x8000698",
+              "size": 2,
+              "bytes": "0020",
+              "mnemonic": "movs",
+              "operands": "r0, #0",
+              "text": "movs r0, #0",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": null
+            },
+            {
+              "address": "0x800069a",
+              "size": 2,
+              "bytes": "cce7",
+              "mnemonic": "b",
+              "operands": "#0x8000636",
+              "text": "b #0x8000636",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": "0x8000636",
+              "indirect": null,
+              "source": null
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 2.0,
+            "max": 4.0
+          },
+          "terminator": "jump"
+        },
+        {
+          "id": "bb:0x800069c",
+          "address": "0x800069c",
+          "size": 4,
+          "instructions": [
+            {
+              "address": "0x800069c",
+              "size": 4,
+              "bytes": "bff32f8f",
+              "mnemonic": "clrex",
+              "operands": "",
+              "text": "clrex",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 1.0,
+            "max": 1.0
+          },
+          "terminator": "fallthrough"
+        },
+        {
+          "id": "bb:0x80006a0",
+          "address": "0x80006a0",
+          "size": 4,
+          "instructions": [
+            {
+              "address": "0x80006a0",
+              "size": 2,
+              "bytes": "0021",
+              "mnemonic": "movs",
+              "operands": "r1, #0",
+              "text": "movs r1, #0",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": null
+            },
+            {
+              "address": "0x80006a2",
+              "size": 2,
+              "bytes": "d6e7",
+              "mnemonic": "b",
+              "operands": "#0x8000652",
+              "text": "b #0x8000652",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": "0x8000652",
+              "indirect": null,
+              "source": null
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 2.0,
+            "max": 4.0
+          },
+          "terminator": "jump"
+        },
+        {
+          "id": "bb:0x80006a4",
+          "address": "0x80006a4",
+          "size": 4,
+          "instructions": [
+            {
+              "address": "0x80006a4",
+              "size": 4,
+              "bytes": "bff32f8f",
+              "mnemonic": "clrex",
+              "operands": "",
+              "text": "clrex",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 1.0,
+            "max": 1.0
+          },
+          "terminator": "fallthrough"
+        },
+        {
+          "id": "bb:0x80006a8",
+          "address": "0x80006a8",
+          "size": 4,
+          "instructions": [
+            {
+              "address": "0x80006a8",
+              "size": 2,
+              "bytes": "0020",
+              "mnemonic": "movs",
+              "operands": "r0, #0",
+              "text": "movs r0, #0",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": null
+            },
+            {
+              "address": "0x80006aa",
+              "size": 2,
+              "bytes": "e0e7",
+              "mnemonic": "b",
+              "operands": "#0x800066e",
+              "text": "b #0x800066e",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": "0x800066e",
+              "indirect": null,
+              "source": null
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 2.0,
+            "max": 4.0
+          },
+          "terminator": "jump"
+        },
+        {
+          "id": "bb:0x80006ac",
+          "address": "0x80006ac",
+          "size": 4,
+          "instructions": [
+            {
+              "address": "0x80006ac",
+              "size": 4,
+              "bytes": "bff32f8f",
+              "mnemonic": "clrex",
+              "operands": "",
+              "text": "clrex",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 1.0,
+            "max": 1.0
+          },
+          "terminator": "fallthrough"
+        },
+        {
+          "id": "bb:0x80006b0",
+          "address": "0x80006b0",
+          "size": 4,
+          "instructions": [
+            {
+              "address": "0x80006b0",
+              "size": 2,
+              "bytes": "0021",
+              "mnemonic": "movs",
+              "operands": "r1, #0",
+              "text": "movs r1, #0",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": null
+            },
+            {
+              "address": "0x80006b2",
+              "size": 2,
+              "bytes": "eae7",
+              "mnemonic": "b",
+              "operands": "#0x800068a",
+              "text": "b #0x800068a",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": "0x800068a",
+              "indirect": null,
+              "source": null
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 2.0,
+            "max": 4.0
+          },
+          "terminator": "jump"
+        },
+        {
+          "id": "bb:0x80006b4",
+          "address": "0x80006b4",
+          "size": 2,
+          "instructions": [
+            {
+              "address": "0x80006b4",
+              "size": 2,
+              "bytes": "0846",
+              "mnemonic": "mov",
+              "operands": "r0, r1",
+              "text": "mov r0, r1",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": null
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 1.0,
+            "max": 1.0
+          },
+          "terminator": "fallthrough"
+        },
+        {
+          "id": "bb:0x80006b6",
+          "address": "0x80006b6",
+          "size": 2,
+          "instructions": [
+            {
+              "address": "0x80006b6",
+              "size": 2,
+              "bytes": "20b9",
+              "mnemonic": "cbnz",
+              "operands": "r0, #0x80006c2",
+              "text": "cbnz r0, #0x80006c2",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": true,
+              "direct_target": "0x80006c2",
+              "indirect": null,
+              "source": {
+                "file": "src/raw/mod.rs",
+                "line": 447,
+                "column": 12
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 1.0,
+            "max": 3.0
+          },
+          "terminator": "branch"
+        },
+        {
+          "id": "bb:0x80006b8",
+          "address": "0x80006b8",
+          "size": 4,
+          "instructions": [
+            {
+              "address": "0x80006b8",
+              "size": 2,
+              "bytes": "40bf",
+              "mnemonic": "sev",
+              "operands": "",
+              "text": "sev",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "src/platform/cortex_m.rs",
+                "line": 13,
+                "column": 13
+              }
+            },
+            {
+              "address": "0x80006ba",
+              "size": 2,
+              "bytes": "02e0",
+              "mnemonic": "b",
+              "operands": "#0x80006c2",
+              "text": "b #0x80006c2",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": "0x80006c2",
+              "indirect": null,
+              "source": {
+                "file": "src/platform/cortex_m.rs",
+                "line": 13,
+                "column": 13
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 2.0,
+            "max": 4.0
+          },
+          "terminator": "jump"
+        },
+        {
+          "id": "bb:0x80006bc",
+          "address": "0x80006bc",
+          "size": 6,
+          "instructions": [
+            {
+              "address": "0x80006bc",
+              "size": 2,
+              "bytes": "0846",
+              "mnemonic": "mov",
+              "operands": "r0, r1",
+              "text": "mov r0, r1",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": null
+            },
+            {
+              "address": "0x80006be",
+              "size": 2,
+              "bytes": "0028",
+              "mnemonic": "cmp",
+              "operands": "r0, #0",
+              "text": "cmp r0, #0",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "src/raw/mod.rs",
+                "line": 447,
+                "column": 12
+              }
+            },
+            {
+              "address": "0x80006c0",
+              "size": 2,
+              "bytes": "fad0",
+              "mnemonic": "beq",
+              "operands": "#0x80006b8",
+              "text": "beq #0x80006b8",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": true,
+              "direct_target": "0x80006b8",
+              "indirect": null,
+              "source": {
+                "file": "src/raw/mod.rs",
+                "line": 447,
+                "column": 12
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 3.0,
+            "max": 5.0
+          },
+          "terminator": "branch"
+        },
+        {
+          "id": "bb:0x80006c2",
+          "address": "0x80006c2",
+          "size": 12,
+          "instructions": [
+            {
+              "address": "0x80006c2",
+              "size": 4,
+              "bytes": "40f21805",
+              "mnemonic": "movw",
+              "operands": "r5, #0x18",
+              "text": "movw r5, #0x18",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": null
+            },
+            {
+              "address": "0x80006c6",
+              "size": 4,
+              "bytes": "c2f20005",
+              "mnemonic": "movt",
+              "operands": "r5, #0x2000",
+              "text": "movt r5, #0x2000",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": null
+            },
+            {
+              "address": "0x80006ca",
+              "size": 4,
+              "bytes": "40f20110",
+              "mnemonic": "movw",
+              "operands": "r0, #0x101",
+              "text": "movw r0, #0x101",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": null
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 3.0,
+            "max": 3.0
+          },
+          "terminator": "fallthrough"
+        },
+        {
+          "id": "bb:0x80006ce",
+          "address": "0x80006ce",
+          "size": 8,
+          "instructions": [
+            {
+              "address": "0x80006ce",
+              "size": 4,
+              "bytes": "55e8001f",
+              "mnemonic": "ldrex",
+              "operands": "r1, [r5]",
+              "text": "ldrex r1, [r5]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "read",
+                  "address": "0x20000018",
+                  "width": 4,
+                  "resolution": "register",
+                  "base": "r5",
+                  "disp": 0
+                }
+              ],
+              "source": {
+                "file": "atomic.rs",
+                "line": 4399,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x80006d2",
+              "size": 2,
+              "bytes": "0029",
+              "mnemonic": "cmp",
+              "operands": "r1, #0",
+              "text": "cmp r1, #0",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4399,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x80006d4",
+              "size": 2,
+              "bytes": "5fd1",
+              "mnemonic": "bne",
+              "operands": "#0x8000796",
+              "text": "bne #0x8000796",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": true,
+              "direct_target": "0x8000796",
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4399,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 4.0,
+            "max": 6.0
+          },
+          "terminator": "branch"
+        },
+        {
+          "id": "bb:0x80006d6",
+          "address": "0x80006d6",
+          "size": 8,
+          "instructions": [
+            {
+              "address": "0x80006d6",
+              "size": 4,
+              "bytes": "45e80001",
+              "mnemonic": "strex",
+              "operands": "r1, r0, [r5]",
+              "text": "strex r1, r0, [r5]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "write",
+                  "address": "0x20000018",
+                  "width": 4,
+                  "resolution": "register",
+                  "base": "r5",
+                  "disp": 0
+                }
+              ],
+              "source": {
+                "file": "atomic.rs",
+                "line": 4399,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x80006da",
+              "size": 2,
+              "bytes": "0029",
+              "mnemonic": "cmp",
+              "operands": "r1, #0",
+              "text": "cmp r1, #0",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4399,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x80006dc",
+              "size": 2,
+              "bytes": "f7d1",
+              "mnemonic": "bne",
+              "operands": "#0x80006ce",
+              "text": "bne #0x80006ce",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": true,
+              "direct_target": "0x80006ce",
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4399,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 3.0,
+            "max": 5.0
+          },
+          "terminator": "branch"
+        },
+        {
+          "id": "bb:0x80006de",
+          "address": "0x80006de",
+          "size": 14,
+          "instructions": [
+            {
+              "address": "0x80006de",
+              "size": 4,
+              "bytes": "40f69b00",
+              "mnemonic": "movw",
+              "operands": "r0, #0x89b",
+              "text": "movw r0, #0x89b",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "src/raw/util.rs",
+                "line": 48,
+                "column": 9
+              }
+            },
+            {
+              "address": "0x80006e2",
+              "size": 4,
+              "bytes": "c0f60000",
+              "mnemonic": "movt",
+              "operands": "r0, #0x800",
+              "text": "movt r0, #0x800",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "src/raw/util.rs",
+                "line": 48,
+                "column": 9
+              }
+            },
+            {
+              "address": "0x80006e6",
+              "size": 2,
+              "bytes": "e860",
+              "mnemonic": "str",
+              "operands": "r0, [r5, #0xc]",
+              "text": "str r0, [r5, #0xc]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "write",
+                  "address": "0x20000024",
+                  "width": 4,
+                  "resolution": "register",
+                  "base": "r5",
+                  "disp": 12
+                }
+              ],
+              "source": {
+                "file": "src/raw/util.rs",
+                "line": 48,
+                "column": 9
+              }
+            },
+            {
+              "address": "0x80006e8",
+              "size": 4,
+              "bytes": "fff7d1fe",
+              "mnemonic": "bl",
+              "operands": "#0x800048e",
+              "text": "bl #0x800048e",
+              "is_call": true,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": "0x800048e",
+              "indirect": null,
+              "source": {
+                "file": "src/raw/mod.rs",
+                "line": 307,
+                "column": 30
+              }
+            }
+          ],
+          "calls": [
+            {
+              "site": "0x80006e8",
+              "target": "0x800048e",
+              "target_function": "fn:0x800048e",
+              "target_name": "<embassy_executor::raw::util::UninitCell<rust_concurrency::__monitor_task_task::__monitor_task_task_inner_function::{closure#0}>>::write_in_place::<rust_concurrency::monitor_task::{closure#0}>",
+              "direct": true,
+              "tail": false,
+              "conditional": false,
+              "heuristic": false,
+              "unresolved": false
+            }
+          ],
+          "cycles": {
+            "min": 4.0,
+            "max": 6.0
+          },
+          "terminator": "call"
+        },
+        {
+          "id": "bb:0x80006ec",
+          "address": "0x80006ec",
+          "size": 4,
+          "instructions": [
+            {
+              "address": "0x80006ec",
+              "size": 2,
+              "bytes": "ac60",
+              "mnemonic": "str",
+              "operands": "r4, [r5, #8]",
+              "text": "str r4, [r5, #8]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "write",
+                  "address": "0x20000020",
+                  "width": 4,
+                  "resolution": "register",
+                  "base": "r5",
+                  "disp": 8
+                }
+              ],
+              "source": {
+                "file": "atomic.rs",
+                "line": 4303,
+                "column": 24
+              }
+            },
+            {
+              "address": "0x80006ee",
+              "size": 2,
+              "bytes": "2068",
+              "mnemonic": "ldr",
+              "operands": "r0, [r4]",
+              "text": "ldr r0, [r4]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "read",
+                  "width": 4,
+                  "resolution": "unresolved",
+                  "base": "r4",
+                  "disp": 0
+                }
+              ],
+              "source": {
+                "file": "atomic.rs",
+                "line": 4319,
+                "column": 24
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 3.0,
+            "max": 3.0
+          },
+          "terminator": "fallthrough"
+        },
+        {
+          "id": "bb:0x80006f0",
+          "address": "0x80006f0",
+          "size": 10,
+          "instructions": [
+            {
+              "address": "0x80006f0",
+              "size": 2,
+              "bytes": "6860",
+              "mnemonic": "str",
+              "operands": "r0, [r5, #4]",
+              "text": "str r0, [r5, #4]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "write",
+                  "address": "0x2000001c",
+                  "width": 4,
+                  "resolution": "register",
+                  "base": "r5",
+                  "disp": 4
+                }
+              ],
+              "source": {
+                "file": "src/stack.rs",
+                "line": 135,
+                "column": 21
+              }
+            },
+            {
+              "address": "0x80006f2",
+              "size": 4,
+              "bytes": "54e8001f",
+              "mnemonic": "ldrex",
+              "operands": "r1, [r4]",
+              "text": "ldrex r1, [r4]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "read",
+                  "width": 4,
+                  "resolution": "unresolved",
+                  "base": "r4",
+                  "disp": 0
+                }
+              ],
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x80006f6",
+              "size": 2,
+              "bytes": "8142",
+              "mnemonic": "cmp",
+              "operands": "r1, r0",
+              "text": "cmp r1, r0",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x80006f8",
+              "size": 2,
+              "bytes": "34d1",
+              "mnemonic": "bne",
+              "operands": "#0x8000764",
+              "text": "bne #0x8000764",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": true,
+              "direct_target": "0x8000764",
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 5.0,
+            "max": 7.0
+          },
+          "terminator": "branch"
+        },
+        {
+          "id": "bb:0x80006fa",
+          "address": "0x80006fa",
+          "size": 10,
+          "instructions": [
+            {
+              "address": "0x80006fa",
+              "size": 4,
+              "bytes": "bff35f8f",
+              "mnemonic": "dmb",
+              "operands": "sy",
+              "text": "dmb sy",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x80006fe",
+              "size": 4,
+              "bytes": "44e80050",
+              "mnemonic": "strex",
+              "operands": "r0, r5, [r4]",
+              "text": "strex r0, r5, [r4]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "write",
+                  "width": 4,
+                  "resolution": "unresolved",
+                  "base": "r4",
+                  "disp": 0
+                }
+              ],
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x8000702",
+              "size": 2,
+              "bytes": "88bb",
+              "mnemonic": "cbnz",
+              "operands": "r0, #0x8000768",
+              "text": "cbnz r0, #0x8000768",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": true,
+              "direct_target": "0x8000768",
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 3.0,
+            "max": 5.0
+          },
+          "terminator": "branch"
+        },
+        {
+          "id": "bb:0x8000704",
+          "address": "0x8000704",
+          "size": 2,
+          "instructions": [
+            {
+              "address": "0x8000704",
+              "size": 2,
+              "bytes": "0120",
+              "mnemonic": "movs",
+              "operands": "r0, #1",
+              "text": "movs r0, #1",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": null
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 1.0,
+            "max": 1.0
+          },
+          "terminator": "fallthrough"
+        },
+        {
+          "id": "bb:0x8000706",
+          "address": "0x8000706",
+          "size": 6,
+          "instructions": [
+            {
+              "address": "0x8000706",
+              "size": 4,
+              "bytes": "bff35f8f",
+              "mnemonic": "dmb",
+              "operands": "sy",
+              "text": "dmb sy",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x800070a",
+              "size": 2,
+              "bytes": "d8bb",
+              "mnemonic": "cbnz",
+              "operands": "r0, #0x8000784",
+              "text": "cbnz r0, #0x8000784",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": true,
+              "direct_target": "0x8000784",
+              "indirect": null,
+              "source": {
+                "file": "src/stack.rs",
+                "line": 138,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 2.0,
+            "max": 4.0
+          },
+          "terminator": "branch"
+        },
+        {
+          "id": "bb:0x800070c",
+          "address": "0x800070c",
+          "size": 10,
+          "instructions": [
+            {
+              "address": "0x800070c",
+              "size": 2,
+              "bytes": "6960",
+              "mnemonic": "str",
+              "operands": "r1, [r5, #4]",
+              "text": "str r1, [r5, #4]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "write",
+                  "address": "0x2000001c",
+                  "width": 4,
+                  "resolution": "register",
+                  "base": "r5",
+                  "disp": 4
+                }
+              ],
+              "source": {
+                "file": "src/stack.rs",
+                "line": 135,
+                "column": 21
+              }
+            },
+            {
+              "address": "0x800070e",
+              "size": 4,
+              "bytes": "54e8000f",
+              "mnemonic": "ldrex",
+              "operands": "r0, [r4]",
+              "text": "ldrex r0, [r4]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "read",
+                  "width": 4,
+                  "resolution": "unresolved",
+                  "base": "r4",
+                  "disp": 0
+                }
+              ],
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x8000712",
+              "size": 2,
+              "bytes": "8842",
+              "mnemonic": "cmp",
+              "operands": "r0, r1",
+              "text": "cmp r0, r1",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x8000714",
+              "size": 2,
+              "bytes": "2ad1",
+              "mnemonic": "bne",
+              "operands": "#0x800076c",
+              "text": "bne #0x800076c",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": true,
+              "direct_target": "0x800076c",
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 5.0,
+            "max": 7.0
+          },
+          "terminator": "branch"
+        },
+        {
+          "id": "bb:0x8000716",
+          "address": "0x8000716",
+          "size": 10,
+          "instructions": [
+            {
+              "address": "0x8000716",
+              "size": 4,
+              "bytes": "bff35f8f",
+              "mnemonic": "dmb",
+              "operands": "sy",
+              "text": "dmb sy",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x800071a",
+              "size": 4,
+              "bytes": "44e80051",
+              "mnemonic": "strex",
+              "operands": "r1, r5, [r4]",
+              "text": "strex r1, r5, [r4]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "write",
+                  "width": 4,
+                  "resolution": "unresolved",
+                  "base": "r4",
+                  "disp": 0
+                }
+              ],
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x800071e",
+              "size": 2,
+              "bytes": "39bb",
+              "mnemonic": "cbnz",
+              "operands": "r1, #0x8000770",
+              "text": "cbnz r1, #0x8000770",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": true,
+              "direct_target": "0x8000770",
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 3.0,
+            "max": 5.0
+          },
+          "terminator": "branch"
+        },
+        {
+          "id": "bb:0x8000720",
+          "address": "0x8000720",
+          "size": 2,
+          "instructions": [
+            {
+              "address": "0x8000720",
+              "size": 2,
+              "bytes": "0121",
+              "mnemonic": "movs",
+              "operands": "r1, #1",
+              "text": "movs r1, #1",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": null
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 1.0,
+            "max": 1.0
+          },
+          "terminator": "fallthrough"
+        },
+        {
+          "id": "bb:0x8000722",
+          "address": "0x8000722",
+          "size": 6,
+          "instructions": [
+            {
+              "address": "0x8000722",
+              "size": 4,
+              "bytes": "bff35f8f",
+              "mnemonic": "dmb",
+              "operands": "sy",
+              "text": "dmb sy",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x8000726",
+              "size": 2,
+              "bytes": "71bb",
+              "mnemonic": "cbnz",
+              "operands": "r1, #0x8000786",
+              "text": "cbnz r1, #0x8000786",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": true,
+              "direct_target": "0x8000786",
+              "indirect": null,
+              "source": {
+                "file": "src/stack.rs",
+                "line": 138,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 2.0,
+            "max": 4.0
+          },
+          "terminator": "branch"
+        },
+        {
+          "id": "bb:0x8000728",
+          "address": "0x8000728",
+          "size": 10,
+          "instructions": [
+            {
+              "address": "0x8000728",
+              "size": 2,
+              "bytes": "6860",
+              "mnemonic": "str",
+              "operands": "r0, [r5, #4]",
+              "text": "str r0, [r5, #4]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "write",
+                  "address": "0x2000001c",
+                  "width": 4,
+                  "resolution": "register",
+                  "base": "r5",
+                  "disp": 4
+                }
+              ],
+              "source": {
+                "file": "src/stack.rs",
+                "line": 135,
+                "column": 21
+              }
+            },
+            {
+              "address": "0x800072a",
+              "size": 4,
+              "bytes": "54e8001f",
+              "mnemonic": "ldrex",
+              "operands": "r1, [r4]",
+              "text": "ldrex r1, [r4]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "read",
+                  "width": 4,
+                  "resolution": "unresolved",
+                  "base": "r4",
+                  "disp": 0
+                }
+              ],
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x800072e",
+              "size": 2,
+              "bytes": "8142",
+              "mnemonic": "cmp",
+              "operands": "r1, r0",
+              "text": "cmp r1, r0",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x8000730",
+              "size": 2,
+              "bytes": "20d1",
+              "mnemonic": "bne",
+              "operands": "#0x8000774",
+              "text": "bne #0x8000774",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": true,
+              "direct_target": "0x8000774",
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 5.0,
+            "max": 7.0
+          },
+          "terminator": "branch"
+        },
+        {
+          "id": "bb:0x8000732",
+          "address": "0x8000732",
+          "size": 10,
+          "instructions": [
+            {
+              "address": "0x8000732",
+              "size": 4,
+              "bytes": "bff35f8f",
+              "mnemonic": "dmb",
+              "operands": "sy",
+              "text": "dmb sy",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x8000736",
+              "size": 4,
+              "bytes": "44e80050",
+              "mnemonic": "strex",
+              "operands": "r0, r5, [r4]",
+              "text": "strex r0, r5, [r4]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "write",
+                  "width": 4,
+                  "resolution": "unresolved",
+                  "base": "r4",
+                  "disp": 0
+                }
+              ],
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x800073a",
+              "size": 2,
+              "bytes": "e8b9",
+              "mnemonic": "cbnz",
+              "operands": "r0, #0x8000778",
+              "text": "cbnz r0, #0x8000778",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": true,
+              "direct_target": "0x8000778",
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 3.0,
+            "max": 5.0
+          },
+          "terminator": "branch"
+        },
+        {
+          "id": "bb:0x800073c",
+          "address": "0x800073c",
+          "size": 2,
+          "instructions": [
+            {
+              "address": "0x800073c",
+              "size": 2,
+              "bytes": "0120",
+              "mnemonic": "movs",
+              "operands": "r0, #1",
+              "text": "movs r0, #1",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": null
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 1.0,
+            "max": 1.0
+          },
+          "terminator": "fallthrough"
+        },
+        {
+          "id": "bb:0x800073e",
+          "address": "0x800073e",
+          "size": 6,
+          "instructions": [
+            {
+              "address": "0x800073e",
+              "size": 4,
+              "bytes": "bff35f8f",
+              "mnemonic": "dmb",
+              "operands": "sy",
+              "text": "dmb sy",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x8000742",
+              "size": 2,
+              "bytes": "f8b9",
+              "mnemonic": "cbnz",
+              "operands": "r0, #0x8000784",
+              "text": "cbnz r0, #0x8000784",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": true,
+              "direct_target": "0x8000784",
+              "indirect": null,
+              "source": {
+                "file": "src/stack.rs",
+                "line": 138,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 2.0,
+            "max": 4.0
+          },
+          "terminator": "branch"
+        },
+        {
+          "id": "bb:0x8000744",
+          "address": "0x8000744",
+          "size": 10,
+          "instructions": [
+            {
+              "address": "0x8000744",
+              "size": 2,
+              "bytes": "6960",
+              "mnemonic": "str",
+              "operands": "r1, [r5, #4]",
+              "text": "str r1, [r5, #4]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "write",
+                  "address": "0x2000001c",
+                  "width": 4,
+                  "resolution": "register",
+                  "base": "r5",
+                  "disp": 4
+                }
+              ],
+              "source": {
+                "file": "src/stack.rs",
+                "line": 135,
+                "column": 21
+              }
+            },
+            {
+              "address": "0x8000746",
+              "size": 4,
+              "bytes": "54e8000f",
+              "mnemonic": "ldrex",
+              "operands": "r0, [r4]",
+              "text": "ldrex r0, [r4]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "read",
+                  "width": 4,
+                  "resolution": "unresolved",
+                  "base": "r4",
+                  "disp": 0
+                }
+              ],
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x800074a",
+              "size": 2,
+              "bytes": "8842",
+              "mnemonic": "cmp",
+              "operands": "r0, r1",
+              "text": "cmp r0, r1",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x800074c",
+              "size": 2,
+              "bytes": "16d1",
+              "mnemonic": "bne",
+              "operands": "#0x800077c",
+              "text": "bne #0x800077c",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": true,
+              "direct_target": "0x800077c",
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 5.0,
+            "max": 7.0
+          },
+          "terminator": "branch"
+        },
+        {
+          "id": "bb:0x800074e",
+          "address": "0x800074e",
+          "size": 10,
+          "instructions": [
+            {
+              "address": "0x800074e",
+              "size": 4,
+              "bytes": "bff35f8f",
+              "mnemonic": "dmb",
+              "operands": "sy",
+              "text": "dmb sy",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x8000752",
+              "size": 4,
+              "bytes": "44e80051",
+              "mnemonic": "strex",
+              "operands": "r1, r5, [r4]",
+              "text": "strex r1, r5, [r4]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "write",
+                  "width": 4,
+                  "resolution": "unresolved",
+                  "base": "r4",
+                  "disp": 0
+                }
+              ],
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x8000756",
+              "size": 2,
+              "bytes": "99b9",
+              "mnemonic": "cbnz",
+              "operands": "r1, #0x8000780",
+              "text": "cbnz r1, #0x8000780",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": true,
+              "direct_target": "0x8000780",
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 3.0,
+            "max": 5.0
+          },
+          "terminator": "branch"
+        },
+        {
+          "id": "bb:0x8000758",
+          "address": "0x8000758",
+          "size": 2,
+          "instructions": [
+            {
+              "address": "0x8000758",
+              "size": 2,
+              "bytes": "0121",
+              "mnemonic": "movs",
+              "operands": "r1, #1",
+              "text": "movs r1, #1",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": null
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 1.0,
+            "max": 1.0
+          },
+          "terminator": "fallthrough"
+        },
+        {
+          "id": "bb:0x800075a",
+          "address": "0x800075a",
+          "size": 8,
+          "instructions": [
+            {
+              "address": "0x800075a",
+              "size": 4,
+              "bytes": "bff35f8f",
+              "mnemonic": "dmb",
+              "operands": "sy",
+              "text": "dmb sy",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x800075e",
+              "size": 2,
+              "bytes": "0029",
+              "mnemonic": "cmp",
+              "operands": "r1, #0",
+              "text": "cmp r1, #0",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "src/stack.rs",
+                "line": 138,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x8000760",
+              "size": 2,
+              "bytes": "c6d0",
+              "mnemonic": "beq",
+              "operands": "#0x80006f0",
+              "text": "beq #0x80006f0",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": true,
+              "direct_target": "0x80006f0",
+              "indirect": null,
+              "source": {
+                "file": "src/stack.rs",
+                "line": 138,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 3.0,
+            "max": 5.0
+          },
+          "terminator": "branch"
+        },
+        {
+          "id": "bb:0x8000762",
+          "address": "0x8000762",
+          "size": 2,
+          "instructions": [
+            {
+              "address": "0x8000762",
+              "size": 2,
+              "bytes": "10e0",
+              "mnemonic": "b",
+              "operands": "#0x8000786",
+              "text": "b #0x8000786",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": "0x8000786",
+              "indirect": null,
+              "source": {
+                "file": "src/stack.rs",
+                "line": 138,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 1.0,
+            "max": 3.0
+          },
+          "terminator": "jump"
+        },
+        {
+          "id": "bb:0x8000764",
+          "address": "0x8000764",
+          "size": 4,
+          "instructions": [
+            {
+              "address": "0x8000764",
+              "size": 4,
+              "bytes": "bff32f8f",
+              "mnemonic": "clrex",
+              "operands": "",
+              "text": "clrex",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 1.0,
+            "max": 1.0
+          },
+          "terminator": "fallthrough"
+        },
+        {
+          "id": "bb:0x8000768",
+          "address": "0x8000768",
+          "size": 4,
+          "instructions": [
+            {
+              "address": "0x8000768",
+              "size": 2,
+              "bytes": "0020",
+              "mnemonic": "movs",
+              "operands": "r0, #0",
+              "text": "movs r0, #0",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": null
+            },
+            {
+              "address": "0x800076a",
+              "size": 2,
+              "bytes": "cce7",
+              "mnemonic": "b",
+              "operands": "#0x8000706",
+              "text": "b #0x8000706",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": "0x8000706",
+              "indirect": null,
+              "source": null
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 2.0,
+            "max": 4.0
+          },
+          "terminator": "jump"
+        },
+        {
+          "id": "bb:0x800076c",
+          "address": "0x800076c",
+          "size": 4,
+          "instructions": [
+            {
+              "address": "0x800076c",
+              "size": 4,
+              "bytes": "bff32f8f",
+              "mnemonic": "clrex",
+              "operands": "",
+              "text": "clrex",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 1.0,
+            "max": 1.0
+          },
+          "terminator": "fallthrough"
+        },
+        {
+          "id": "bb:0x8000770",
+          "address": "0x8000770",
+          "size": 4,
+          "instructions": [
+            {
+              "address": "0x8000770",
+              "size": 2,
+              "bytes": "0021",
+              "mnemonic": "movs",
+              "operands": "r1, #0",
+              "text": "movs r1, #0",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": null
+            },
+            {
+              "address": "0x8000772",
+              "size": 2,
+              "bytes": "d6e7",
+              "mnemonic": "b",
+              "operands": "#0x8000722",
+              "text": "b #0x8000722",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": "0x8000722",
+              "indirect": null,
+              "source": null
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 2.0,
+            "max": 4.0
+          },
+          "terminator": "jump"
+        },
+        {
+          "id": "bb:0x8000774",
+          "address": "0x8000774",
+          "size": 4,
+          "instructions": [
+            {
+              "address": "0x8000774",
+              "size": 4,
+              "bytes": "bff32f8f",
+              "mnemonic": "clrex",
+              "operands": "",
+              "text": "clrex",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 1.0,
+            "max": 1.0
+          },
+          "terminator": "fallthrough"
+        },
+        {
+          "id": "bb:0x8000778",
+          "address": "0x8000778",
+          "size": 4,
+          "instructions": [
+            {
+              "address": "0x8000778",
+              "size": 2,
+              "bytes": "0020",
+              "mnemonic": "movs",
+              "operands": "r0, #0",
+              "text": "movs r0, #0",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": null
+            },
+            {
+              "address": "0x800077a",
+              "size": 2,
+              "bytes": "e0e7",
+              "mnemonic": "b",
+              "operands": "#0x800073e",
+              "text": "b #0x800073e",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": "0x800073e",
+              "indirect": null,
+              "source": null
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 2.0,
+            "max": 4.0
+          },
+          "terminator": "jump"
+        },
+        {
+          "id": "bb:0x800077c",
+          "address": "0x800077c",
+          "size": 4,
+          "instructions": [
+            {
+              "address": "0x800077c",
+              "size": 4,
+              "bytes": "bff32f8f",
+              "mnemonic": "clrex",
+              "operands": "",
+              "text": "clrex",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4495,
+                "column": 17
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 1.0,
+            "max": 1.0
+          },
+          "terminator": "fallthrough"
+        },
+        {
+          "id": "bb:0x8000780",
+          "address": "0x8000780",
+          "size": 4,
+          "instructions": [
+            {
+              "address": "0x8000780",
+              "size": 2,
+              "bytes": "0021",
+              "mnemonic": "movs",
+              "operands": "r1, #0",
+              "text": "movs r1, #0",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": null
+            },
+            {
+              "address": "0x8000782",
+              "size": 2,
+              "bytes": "eae7",
+              "mnemonic": "b",
+              "operands": "#0x800075a",
+              "text": "b #0x800075a",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": "0x800075a",
+              "indirect": null,
+              "source": null
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 2.0,
+            "max": 4.0
+          },
+          "terminator": "jump"
+        },
+        {
+          "id": "bb:0x8000784",
+          "address": "0x8000784",
+          "size": 2,
+          "instructions": [
+            {
+              "address": "0x8000784",
+              "size": 2,
+              "bytes": "0846",
+              "mnemonic": "mov",
+              "operands": "r0, r1",
+              "text": "mov r0, r1",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": null
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 1.0,
+            "max": 1.0
+          },
+          "terminator": "fallthrough"
+        },
+        {
+          "id": "bb:0x8000786",
+          "address": "0x8000786",
+          "size": 6,
+          "instructions": [
+            {
+              "address": "0x8000786",
+              "size": 2,
+              "bytes": "0028",
+              "mnemonic": "cmp",
+              "operands": "r0, #0",
+              "text": "cmp r0, #0",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "src/raw/mod.rs",
+                "line": 447,
+                "column": 12
+              }
+            },
+            {
+              "address": "0x8000788",
+              "size": 2,
+              "bytes": "18bf",
+              "mnemonic": "it",
+              "operands": "ne",
+              "text": "it ne",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "main.rs",
+                "line": 48,
+                "column": 2
+              }
+            },
+            {
+              "address": "0x800078a",
+              "size": 2,
+              "bytes": "b0bd",
+              "mnemonic": "pop",
+              "operands": "{r4, r5, r7, pc}",
+              "text": "pop {r4, r5, r7, pc}",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": true,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "read",
+                  "width": 4,
+                  "resolution": "unresolved",
+                  "base": "sp",
+                  "disp": 0
+                }
+              ],
+              "source": {
+                "file": "main.rs",
+                "line": 48,
+                "column": 2
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 3.0,
+            "max": 5.0
+          },
+          "terminator": "return"
+        },
+        {
+          "id": "bb:0x8000790",
+          "address": "0x8000790",
+          "size": 6,
+          "instructions": [
+            {
+              "address": "0x8000790",
+              "size": 4,
+              "bytes": "bff32f8f",
+              "mnemonic": "clrex",
+              "operands": "",
+              "text": "clrex",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4399,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x8000794",
+              "size": 2,
+              "bytes": "95e7",
+              "mnemonic": "b",
+              "operands": "#0x80006c2",
+              "text": "b #0x80006c2",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": "0x80006c2",
+              "indirect": null,
+              "source": {
+                "file": "src/raw/mod.rs",
+                "line": 373,
+                "column": 9
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 2.0,
+            "max": 4.0
+          },
+          "terminator": "jump"
+        },
+        {
+          "id": "bb:0x8000796",
+          "address": "0x8000796",
+          "size": 6,
+          "instructions": [
+            {
+              "address": "0x8000796",
+              "size": 4,
+              "bytes": "bff32f8f",
+              "mnemonic": "clrex",
+              "operands": "",
+              "text": "clrex",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4399,
+                "column": 17
+              }
+            },
+            {
+              "address": "0x800079a",
+              "size": 2,
+              "bytes": "b0bd",
+              "mnemonic": "pop",
+              "operands": "{r4, r5, r7, pc}",
+              "text": "pop {r4, r5, r7, pc}",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": true,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "read",
+                  "width": 4,
+                  "resolution": "unresolved",
+                  "base": "sp",
+                  "disp": 0
+                }
+              ],
+              "source": {
+                "file": "main.rs",
+                "line": 48,
+                "column": 2
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 2.0,
+            "max": 4.0
+          },
+          "terminator": "return"
+        }
+      ],
+      "edges": [
+        {
+          "from": "bb:0x80005ea",
+          "to": "bb:0x80005fc",
+          "kind": "fallthrough",
+          "site": "0x80005f8",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x80005fc",
+          "to": "bb:0x8000606",
+          "kind": "fallthrough",
+          "site": "0x8000602",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x80005fc",
+          "to": "bb:0x8000790",
+          "kind": "branch",
+          "site": "0x8000602",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x8000606",
+          "to": "bb:0x80005fc",
+          "kind": "branch",
+          "site": "0x800060c",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x8000606",
+          "to": "bb:0x800060e",
+          "kind": "fallthrough",
+          "site": "0x800060c",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x800060e",
+          "to": "bb:0x800061c",
+          "kind": "call-return",
+          "site": "0x8000618",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x800061c",
+          "to": "bb:0x8000620",
+          "kind": "fallthrough",
+          "site": "0x800061e",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x8000620",
+          "to": "bb:0x800062a",
+          "kind": "fallthrough",
+          "site": "0x8000628",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x8000620",
+          "to": "bb:0x8000694",
+          "kind": "branch",
+          "site": "0x8000628",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x800062a",
+          "to": "bb:0x8000634",
+          "kind": "fallthrough",
+          "site": "0x8000632",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x800062a",
+          "to": "bb:0x8000698",
+          "kind": "branch",
+          "site": "0x8000632",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x8000634",
+          "to": "bb:0x8000636",
+          "kind": "fallthrough",
+          "site": "0x8000634",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x8000636",
+          "to": "bb:0x800063c",
+          "kind": "fallthrough",
+          "site": "0x800063a",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x8000636",
+          "to": "bb:0x80006b4",
+          "kind": "branch",
+          "site": "0x800063a",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x800063c",
+          "to": "bb:0x8000646",
+          "kind": "fallthrough",
+          "site": "0x8000644",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x800063c",
+          "to": "bb:0x800069c",
+          "kind": "branch",
+          "site": "0x8000644",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x8000646",
+          "to": "bb:0x8000650",
+          "kind": "fallthrough",
+          "site": "0x800064e",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x8000646",
+          "to": "bb:0x80006a0",
+          "kind": "branch",
+          "site": "0x800064e",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x8000650",
+          "to": "bb:0x8000652",
+          "kind": "fallthrough",
+          "site": "0x8000650",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x8000652",
+          "to": "bb:0x8000658",
+          "kind": "fallthrough",
+          "site": "0x8000656",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x8000652",
+          "to": "bb:0x80006b6",
+          "kind": "branch",
+          "site": "0x8000656",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x8000658",
+          "to": "bb:0x8000662",
+          "kind": "fallthrough",
+          "site": "0x8000660",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x8000658",
+          "to": "bb:0x80006a4",
+          "kind": "branch",
+          "site": "0x8000660",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x8000662",
+          "to": "bb:0x800066c",
+          "kind": "fallthrough",
+          "site": "0x800066a",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x8000662",
+          "to": "bb:0x80006a8",
+          "kind": "branch",
+          "site": "0x800066a",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x800066c",
+          "to": "bb:0x800066e",
+          "kind": "fallthrough",
+          "site": "0x800066c",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x800066e",
+          "to": "bb:0x8000674",
+          "kind": "fallthrough",
+          "site": "0x8000672",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x800066e",
+          "to": "bb:0x80006bc",
+          "kind": "branch",
+          "site": "0x8000672",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x8000674",
+          "to": "bb:0x800067e",
+          "kind": "fallthrough",
+          "site": "0x800067c",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x8000674",
+          "to": "bb:0x80006ac",
+          "kind": "branch",
+          "site": "0x800067c",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x800067e",
+          "to": "bb:0x8000688",
+          "kind": "fallthrough",
+          "site": "0x8000686",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x800067e",
+          "to": "bb:0x80006b0",
+          "kind": "branch",
+          "site": "0x8000686",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x8000688",
+          "to": "bb:0x800068a",
+          "kind": "fallthrough",
+          "site": "0x8000688",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x800068a",
+          "to": "bb:0x8000620",
+          "kind": "branch",
+          "site": "0x8000690",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x800068a",
+          "to": "bb:0x8000692",
+          "kind": "fallthrough",
+          "site": "0x8000690",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x8000692",
+          "to": "bb:0x80006b6",
+          "kind": "jump",
+          "site": "0x8000692",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x8000694",
+          "to": "bb:0x8000698",
+          "kind": "fallthrough",
+          "site": "0x8000694",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x8000698",
+          "to": "bb:0x8000636",
+          "kind": "jump",
+          "site": "0x800069a",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x800069c",
+          "to": "bb:0x80006a0",
+          "kind": "fallthrough",
+          "site": "0x800069c",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x80006a0",
+          "to": "bb:0x8000652",
+          "kind": "jump",
+          "site": "0x80006a2",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x80006a4",
+          "to": "bb:0x80006a8",
+          "kind": "fallthrough",
+          "site": "0x80006a4",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x80006a8",
+          "to": "bb:0x800066e",
+          "kind": "jump",
+          "site": "0x80006aa",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x80006ac",
+          "to": "bb:0x80006b0",
+          "kind": "fallthrough",
+          "site": "0x80006ac",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x80006b0",
+          "to": "bb:0x800068a",
+          "kind": "jump",
+          "site": "0x80006b2",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x80006b4",
+          "to": "bb:0x80006b6",
+          "kind": "fallthrough",
+          "site": "0x80006b4",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x80006b6",
+          "to": "bb:0x80006b8",
+          "kind": "fallthrough",
+          "site": "0x80006b6",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x80006b6",
+          "to": "bb:0x80006c2",
+          "kind": "branch",
+          "site": "0x80006b6",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x80006b8",
+          "to": "bb:0x80006c2",
+          "kind": "jump",
+          "site": "0x80006ba",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x80006bc",
+          "to": "bb:0x80006b8",
+          "kind": "branch",
+          "site": "0x80006c0",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x80006bc",
+          "to": "bb:0x80006c2",
+          "kind": "fallthrough",
+          "site": "0x80006c0",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x80006c2",
+          "to": "bb:0x80006ce",
+          "kind": "fallthrough",
+          "site": "0x80006ca",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x80006ce",
+          "to": "bb:0x80006d6",
+          "kind": "fallthrough",
+          "site": "0x80006d4",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x80006ce",
+          "to": "bb:0x8000796",
+          "kind": "branch",
+          "site": "0x80006d4",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x80006d6",
+          "to": "bb:0x80006ce",
+          "kind": "branch",
+          "site": "0x80006dc",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x80006d6",
+          "to": "bb:0x80006de",
+          "kind": "fallthrough",
+          "site": "0x80006dc",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x80006de",
+          "to": "bb:0x80006ec",
+          "kind": "call-return",
+          "site": "0x80006e8",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x80006ec",
+          "to": "bb:0x80006f0",
+          "kind": "fallthrough",
+          "site": "0x80006ee",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x80006f0",
+          "to": "bb:0x80006fa",
+          "kind": "fallthrough",
+          "site": "0x80006f8",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x80006f0",
+          "to": "bb:0x8000764",
+          "kind": "branch",
+          "site": "0x80006f8",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x80006fa",
+          "to": "bb:0x8000704",
+          "kind": "fallthrough",
+          "site": "0x8000702",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x80006fa",
+          "to": "bb:0x8000768",
+          "kind": "branch",
+          "site": "0x8000702",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x8000704",
+          "to": "bb:0x8000706",
+          "kind": "fallthrough",
+          "site": "0x8000704",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x8000706",
+          "to": "bb:0x800070c",
+          "kind": "fallthrough",
+          "site": "0x800070a",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x8000706",
+          "to": "bb:0x8000784",
+          "kind": "branch",
+          "site": "0x800070a",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x800070c",
+          "to": "bb:0x8000716",
+          "kind": "fallthrough",
+          "site": "0x8000714",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x800070c",
+          "to": "bb:0x800076c",
+          "kind": "branch",
+          "site": "0x8000714",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x8000716",
+          "to": "bb:0x8000720",
+          "kind": "fallthrough",
+          "site": "0x800071e",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x8000716",
+          "to": "bb:0x8000770",
+          "kind": "branch",
+          "site": "0x800071e",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x8000720",
+          "to": "bb:0x8000722",
+          "kind": "fallthrough",
+          "site": "0x8000720",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x8000722",
+          "to": "bb:0x8000728",
+          "kind": "fallthrough",
+          "site": "0x8000726",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x8000722",
+          "to": "bb:0x8000786",
+          "kind": "branch",
+          "site": "0x8000726",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x8000728",
+          "to": "bb:0x8000732",
+          "kind": "fallthrough",
+          "site": "0x8000730",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x8000728",
+          "to": "bb:0x8000774",
+          "kind": "branch",
+          "site": "0x8000730",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x8000732",
+          "to": "bb:0x800073c",
+          "kind": "fallthrough",
+          "site": "0x800073a",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x8000732",
+          "to": "bb:0x8000778",
+          "kind": "branch",
+          "site": "0x800073a",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x800073c",
+          "to": "bb:0x800073e",
+          "kind": "fallthrough",
+          "site": "0x800073c",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x800073e",
+          "to": "bb:0x8000744",
+          "kind": "fallthrough",
+          "site": "0x8000742",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x800073e",
+          "to": "bb:0x8000784",
+          "kind": "branch",
+          "site": "0x8000742",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x8000744",
+          "to": "bb:0x800074e",
+          "kind": "fallthrough",
+          "site": "0x800074c",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x8000744",
+          "to": "bb:0x800077c",
+          "kind": "branch",
+          "site": "0x800074c",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x800074e",
+          "to": "bb:0x8000758",
+          "kind": "fallthrough",
+          "site": "0x8000756",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x800074e",
+          "to": "bb:0x8000780",
+          "kind": "branch",
+          "site": "0x8000756",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x8000758",
+          "to": "bb:0x800075a",
+          "kind": "fallthrough",
+          "site": "0x8000758",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x800075a",
+          "to": "bb:0x80006f0",
+          "kind": "branch",
+          "site": "0x8000760",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x800075a",
+          "to": "bb:0x8000762",
+          "kind": "fallthrough",
+          "site": "0x8000760",
+          "conditional": true
+        },
+        {
+          "from": "bb:0x8000762",
+          "to": "bb:0x8000786",
+          "kind": "jump",
+          "site": "0x8000762",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x8000764",
+          "to": "bb:0x8000768",
+          "kind": "fallthrough",
+          "site": "0x8000764",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x8000768",
+          "to": "bb:0x8000706",
+          "kind": "jump",
+          "site": "0x800076a",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x800076c",
+          "to": "bb:0x8000770",
+          "kind": "fallthrough",
+          "site": "0x800076c",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x8000770",
+          "to": "bb:0x8000722",
+          "kind": "jump",
+          "site": "0x8000772",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x8000774",
+          "to": "bb:0x8000778",
+          "kind": "fallthrough",
+          "site": "0x8000774",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x8000778",
+          "to": "bb:0x800073e",
+          "kind": "jump",
+          "site": "0x800077a",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x800077c",
+          "to": "bb:0x8000780",
+          "kind": "fallthrough",
+          "site": "0x800077c",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x8000780",
+          "to": "bb:0x800075a",
+          "kind": "jump",
+          "site": "0x8000782",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x8000784",
+          "to": "bb:0x8000786",
+          "kind": "fallthrough",
+          "site": "0x8000784",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x8000790",
+          "to": "bb:0x80006c2",
+          "kind": "jump",
+          "site": "0x8000794",
+          "conditional": false
+        }
+      ],
+      "recovered_calls": []
+    }
+  ],
+  "diagnostics": [],
+  "diagnostics_omitted": 1
+}

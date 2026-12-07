@@ -1,0 +1,323 @@
+{
+  "cfg_schema_version": "2.45",
+  "image": {
+    "path": "artifacts/cortex-m0-isr.elf",
+    "arch": "thumb",
+    "endianness": "little",
+    "entry": "0x8000161",
+    "elf_type": "exec",
+    "has_symbols": true,
+    "has_debug_info": true,
+    "has_relocations": true
+  },
+  "timing": {
+    "models": [
+      {
+        "id": "cortex-m0",
+        "arch": "thumb",
+        "core": "Cortex-M0",
+        "determinism": "bounded",
+        "table_version": "0.2.0-m3",
+        "params": {},
+        "caveats": [
+          "Core-cycle estimate excludes flash wait states, bus contention, interrupts and caches.",
+          "Cortex-M0/M0+ modeled as a single-issue in-order pipeline."
+        ]
+      }
+    ],
+    "frequency_domains": [
+      {
+        "id": "clk:core",
+        "name": "core",
+        "hz": 48000000,
+        "source": "cli",
+        "confidence": "high"
+      }
+    ],
+    "default_frequency_domain": "clk:core",
+    "caveats": [
+      "Static timing estimates are not WCET bounds; loop bounds and execution counts are not inferred."
+    ]
+  },
+  "roots": [
+    {
+      "function": "fn:0x8000138",
+      "kind": "isr",
+      "name": "USART1_IRQHandler",
+      "vector": 53,
+      "irq": 37,
+      "confidence": "high"
+    },
+    {
+      "function": "fn:0x8000150",
+      "kind": "main",
+      "name": "main",
+      "confidence": "high"
+    },
+    {
+      "function": "fn:0x8000160",
+      "kind": "startup",
+      "name": "startup",
+      "confidence": "high"
+    }
+  ],
+  "calls": [
+    {
+      "caller": "fn:0x8000150",
+      "callee": "fn:0x8000118",
+      "site": "0x8000154",
+      "direct": true,
+      "tail": false,
+      "conditional": false,
+      "heuristic": false,
+      "unresolved": false,
+      "confidence": "high"
+    },
+    {
+      "caller": "fn:0x8000150",
+      "callee": "fn:0x80000ec",
+      "site": "0x800015a",
+      "direct": true,
+      "tail": false,
+      "conditional": false,
+      "heuristic": false,
+      "unresolved": false,
+      "confidence": "high"
+    }
+  ],
+  "functions": [
+    {
+      "id": "fn:0x8000150",
+      "primary_name": "main",
+      "demangled_name": null,
+      "symbols": [
+        "main"
+      ],
+      "language": "c",
+      "kind": "normal",
+      "address": "0x8000150",
+      "size": 16,
+      "section": ".text",
+      "source": {
+        "file": "main.c",
+        "line": 38,
+        "column": 16
+      },
+      "noreturn": "control-flow",
+      "entry": "bb:0x8000150",
+      "blocks": [
+        {
+          "id": "bb:0x8000150",
+          "address": "0x8000150",
+          "size": 8,
+          "instructions": [
+            {
+              "address": "0x8000150",
+              "size": 2,
+              "bytes": "80b5",
+              "mnemonic": "push",
+              "operands": "{r7, lr}",
+              "text": "push {r7, lr}",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "write",
+                  "width": 4,
+                  "resolution": "unresolved",
+                  "base": "sp",
+                  "disp": 0
+                }
+              ],
+              "source": {
+                "file": "main.c",
+                "line": 38,
+                "column": 16
+              }
+            },
+            {
+              "address": "0x8000152",
+              "size": 2,
+              "bytes": "00af",
+              "mnemonic": "add",
+              "operands": "r7, sp, #0",
+              "text": "add r7, sp, #0",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "main.c",
+                "line": 38,
+                "column": 16
+              }
+            },
+            {
+              "address": "0x8000154",
+              "size": 4,
+              "bytes": "fff7e0ff",
+              "mnemonic": "bl",
+              "operands": "#0x8000118",
+              "text": "bl #0x8000118",
+              "is_call": true,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": "0x8000118",
+              "indirect": null,
+              "source": {
+                "file": "main.c",
+                "line": 39,
+                "column": 5
+              }
+            }
+          ],
+          "calls": [
+            {
+              "site": "0x8000154",
+              "target": "0x8000118",
+              "target_function": "fn:0x8000118",
+              "target_name": "sensor_task",
+              "direct": true,
+              "tail": false,
+              "conditional": false,
+              "heuristic": false,
+              "unresolved": false
+            }
+          ],
+          "cycles": {
+            "min": 5.0,
+            "max": 9.0
+          },
+          "terminator": "call"
+        },
+        {
+          "id": "bb:0x8000158",
+          "address": "0x8000158",
+          "size": 6,
+          "instructions": [
+            {
+              "address": "0x8000158",
+              "size": 2,
+              "bytes": "6420",
+              "mnemonic": "movs",
+              "operands": "r0, #0x64",
+              "text": "movs r0, #0x64",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "main.c",
+                "line": 41,
+                "column": 9
+              }
+            },
+            {
+              "address": "0x800015a",
+              "size": 4,
+              "bytes": "fff7c7ff",
+              "mnemonic": "bl",
+              "operands": "#0x80000ec",
+              "text": "bl #0x80000ec",
+              "is_call": true,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": "0x80000ec",
+              "indirect": null,
+              "source": {
+                "file": "main.c",
+                "line": 41,
+                "column": 9
+              }
+            }
+          ],
+          "calls": [
+            {
+              "site": "0x800015a",
+              "target": "0x80000ec",
+              "target_function": "fn:0x80000ec",
+              "target_name": "delay",
+              "direct": true,
+              "tail": false,
+              "conditional": false,
+              "heuristic": false,
+              "unresolved": false
+            }
+          ],
+          "cycles": {
+            "min": 3.0,
+            "max": 5.0
+          },
+          "terminator": "call"
+        },
+        {
+          "id": "bb:0x800015e",
+          "address": "0x800015e",
+          "size": 2,
+          "instructions": [
+            {
+              "address": "0x800015e",
+              "size": 2,
+              "bytes": "fbe7",
+              "mnemonic": "b",
+              "operands": "#0x8000158",
+              "text": "b #0x8000158",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": "0x8000158",
+              "indirect": null,
+              "source": {
+                "file": "main.c",
+                "line": 41,
+                "column": 9
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 1.0,
+            "max": 3.0
+          },
+          "terminator": "jump"
+        }
+      ],
+      "edges": [
+        {
+          "from": "bb:0x8000150",
+          "to": "bb:0x8000158",
+          "kind": "call-return",
+          "site": "0x8000154",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x8000158",
+          "to": "bb:0x800015e",
+          "kind": "call-return",
+          "site": "0x800015a",
+          "conditional": false
+        },
+        {
+          "from": "bb:0x800015e",
+          "to": "bb:0x8000158",
+          "kind": "jump",
+          "site": "0x800015e",
+          "conditional": false
+        }
+      ],
+      "recovered_calls": []
+    }
+  ],
+  "diagnostics": []
+}
