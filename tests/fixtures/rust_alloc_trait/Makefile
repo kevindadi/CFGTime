@@ -1,18 +1,11 @@
 CARGO ?= cargo
-CARGO_FLAGS ?=
-TARGET := thumbv7em-none-eabi
-ELF := firmware.elf
-BIN := target/$(TARGET)/analysis/rust-alloc-trait
+TARGET ?= aarch64-unknown-none
 
 .PHONY: all clean
 
-all: $(ELF)
-
-$(BIN): main.rs Cargo.toml Cargo.lock memory.x .cargo/config.toml
-	$(CARGO) build $(CARGO_FLAGS) --profile analysis --target $(TARGET)
-
-$(ELF): $(BIN)
-	cp $< $@
+all:
+	$(CARGO) build --profile analysis --target $(TARGET)
+	cp target/$(TARGET)/analysis/rust-alloc-trait firmware.elf
 
 clean:
-	rm -rf target $(ELF)
+	rm -rf target

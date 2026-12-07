@@ -1,26 +1,26 @@
-# Local OTAWA-parity benchmark corpus.
+# Local benchmark regression and path-analysis precision suite.
 #
 # Paths are resolved relative to this file. Each case runs the listed
 # analyses with the same ELF/profile configuration. Add an optional
 # [case.reference] block to compare one backend against externally produced
-# cycles (for example OTAWA) without changing the analysis itself.
+# cycles without changing the analysis itself.
 schema_version = 1
-description = "Local embedded ELF regression and path-analysis precision suite"
+description = "Local Rust no_std ELF regression and path-analysis precision suite"
 
 [[case]]
-id = "cortex-m0-isr"
-elf = "../examples/cortex-m0-isr/artifacts/cortex-m0-isr.elf"
-profile = "profiles/cortex-m0-benchmark.toml"
+id = "rust-baremetal-riscv64"
+elf = "../tests/fixtures/rust_baremetal/firmware.elf"
+profile = "profiles/riscv64-benchmark.toml"
 analyses = ["longest-path", "ipet"]
 
 [[case]]
-id = "cortex-m0-fixture"
-elf = "../tests/fixtures/cortex_m0/firmware.elf"
-profile = "profiles/cortex-m0-benchmark.toml"
+id = "aarch64-baremetal-isr"
+elf = "../examples/aarch64-baremetal-isr/artifacts/aarch64-baremetal-isr.elf"
+profile = "profiles/aarch64-benchmark.toml"
 analyses = ["longest-path", "ipet"]
 
 [[case]]
 id = "rust-concurrency-full-stack"
 elf = "../examples/rust-concurrency/artifacts/rust-concurrency-analysis.elf"
-profile = "../examples/profiles/cortex-m4-full-stack.toml"
+profile = "../examples/profiles/riscv32-full-stack.toml"
 analyses = ["longest-path", "ipet"]

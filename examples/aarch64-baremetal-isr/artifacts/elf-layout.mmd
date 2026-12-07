@@ -1,0 +1,370 @@
+flowchart TB
+  classDef segmentRx fill:#e8f8f5,stroke:#117a65,stroke-width:2px,color:#0b5345;
+  classDef segmentRw fill:#fef5e7,stroke:#b9770e,stroke-width:2px,color:#7e5109;
+  classDef segmentR fill:#eaf2f8,stroke:#2471a3,stroke-width:2px,color:#1b4f72;
+  classDef segmentRwx fill:#fadbd8,stroke:#c0392b,stroke-width:2px,color:#78281f;
+  classDef insnCall fill:#fadbd8,stroke:#c0392b,color:#78281f;
+  classDef insnBranch fill:#fdebd0,stroke:#b9770e,color:#7e5109;
+  classDef insnReturn fill:#e8daef,stroke:#7d3c98,color:#512e5f;
+  classDef insnStack fill:#d6eaf8,stroke:#2471a3,color:#1b4f72;
+  classDef insnMemory fill:#eafaf1,stroke:#1e8449,color:#145a32;
+  classDef insnAlu fill:#f4f6f7,stroke:#566573,color:#283747;
+  classDef insnSystem fill:#e8f6f3,stroke:#138d75,color:#0b5345;
+  classDef insnOther fill:#fdfefe,stroke:#999999,color:#424949;
+  classDef insnNote fill:#f4f6f7,stroke:#999999,color:#566573,stroke-dasharray:3 3;
+  classDef elfNote fill:#fdf2e9,stroke:#b9770e,color:#7e5109;
+  subgraph ELF["ELF: aarch64-baremetal-isr.elf<br/>aarch64 / executable / entry 0x0 / little-endian / 2 LOAD segments / 4 allocated sections / 6 symbols<br/>PT_LOAD = bytes mapped into memory; R/W/X are permissions"]
+    direction TB
+    subgraph SEG0["LOAD (PT_LOAD) 0x0..0xa4c<br/>R-X | file 0x10000 + 0xa4c bytes | mem 0xa4c bytes | align 0x10000 bytes"]
+      direction TB
+      subgraph SEC0[".init<br/>R-X | 0x0..0x28 | mem 0x28 bytes | file 0x28 bytes"]
+        direction TB
+        insn0["0x0  adrp x0, #0x20020000"]:::insnAlu
+        insn1["0x4  add x0, x0, #0"]:::insnAlu
+        insn0 -.-> insn1
+        insn2["0x8  mov sp, x0"]:::insnAlu
+        insn1 -.-> insn2
+        insn3["0xc  nop"]:::insnSystem
+        insn2 -.-> insn3
+        insn4["0x10  adr x1, #0x800"]:::insnAlu
+        insn3 -.-> insn4
+        insn5["0x14  msr vbar_el1, x1"]:::insnSystem
+        insn4 -.-> insn5
+        insn6["0x18  isb"]:::insnSystem
+        insn5 -.-> insn6
+        insn7["0x1c  bl #0xa38"]:::insnCall
+        insn6 -.-> insn7
+        insn8["0x20  wfi"]:::insnSystem
+        insn7 -.-> insn8
+        insn9["0x24  b #0x20"]:::insnBranch
+        insn8 -.-> insn9
+      end
+      style SEC0 fill:#ffffff,stroke:#117a65,stroke-width:1.5px,color:#0b5345;
+      subgraph SEC1[".vectors<br/>R-X | 0x800..0xa00 | mem 0x200 bytes | file 0x200 bytes"]
+        direction TB
+        insn10["0x800  b #0xa44"]:::insnBranch
+        insn11["0x804  nop"]:::insnSystem
+        insn10 -.-> insn11
+        insn12["0x808  nop"]:::insnSystem
+        insn11 -.-> insn12
+        insn13["0x80c  nop"]:::insnSystem
+        insn12 -.-> insn13
+        insn14["0x810  nop"]:::insnSystem
+        insn13 -.-> insn14
+        insn15["0x814  nop"]:::insnSystem
+        insn14 -.-> insn15
+        insn16["0x818  nop"]:::insnSystem
+        insn15 -.-> insn16
+        insn17["0x81c  nop"]:::insnSystem
+        insn16 -.-> insn17
+        insn18["0x820  nop"]:::insnSystem
+        insn17 -.-> insn18
+        insn19["0x824  nop"]:::insnSystem
+        insn18 -.-> insn19
+        insn20["0x828  nop"]:::insnSystem
+        insn19 -.-> insn20
+        insn21["0x82c  nop"]:::insnSystem
+        insn20 -.-> insn21
+        insn22["0x830  nop"]:::insnSystem
+        insn21 -.-> insn22
+        insn23["0x834  nop"]:::insnSystem
+        insn22 -.-> insn23
+        insn24["0x838  nop"]:::insnSystem
+        insn23 -.-> insn24
+        insn25["0x83c  nop"]:::insnSystem
+        insn24 -.-> insn25
+        insn26["0x840  nop"]:::insnSystem
+        insn25 -.-> insn26
+        insn27["0x844  nop"]:::insnSystem
+        insn26 -.-> insn27
+        insn28["0x848  nop"]:::insnSystem
+        insn27 -.-> insn28
+        insn29["0x84c  nop"]:::insnSystem
+        insn28 -.-> insn29
+        insn30["0x850  nop"]:::insnSystem
+        insn29 -.-> insn30
+        insn31["0x854  nop"]:::insnSystem
+        insn30 -.-> insn31
+        insn32["0x858  nop"]:::insnSystem
+        insn31 -.-> insn32
+        insn33["0x85c  nop"]:::insnSystem
+        insn32 -.-> insn33
+        insn34["0x860  nop"]:::insnSystem
+        insn33 -.-> insn34
+        insn35["0x864  nop"]:::insnSystem
+        insn34 -.-> insn35
+        insn36["0x868  nop"]:::insnSystem
+        insn35 -.-> insn36
+        insn37["0x86c  nop"]:::insnSystem
+        insn36 -.-> insn37
+        insn38["0x870  nop"]:::insnSystem
+        insn37 -.-> insn38
+        insn39["0x874  nop"]:::insnSystem
+        insn38 -.-> insn39
+        insn40["0x878  nop"]:::insnSystem
+        insn39 -.-> insn40
+        insn41["0x87c  nop"]:::insnSystem
+        insn40 -.-> insn41
+        insn42["0x880  b #0xa24"]:::insnBranch
+        insn41 -.-> insn42
+        insn43["0x884  nop"]:::insnSystem
+        insn42 -.-> insn43
+        insn44["0x888  nop"]:::insnSystem
+        insn43 -.-> insn44
+        insn45["0x88c  nop"]:::insnSystem
+        insn44 -.-> insn45
+        insn46["0x890  nop"]:::insnSystem
+        insn45 -.-> insn46
+        insn47["0x894  nop"]:::insnSystem
+        insn46 -.-> insn47
+        insn48["0x898  nop"]:::insnSystem
+        insn47 -.-> insn48
+        insn49["0x89c  nop"]:::insnSystem
+        insn48 -.-> insn49
+        insn50["0x8a0  nop"]:::insnSystem
+        insn49 -.-> insn50
+        insn51["0x8a4  nop"]:::insnSystem
+        insn50 -.-> insn51
+        insn52["0x8a8  nop"]:::insnSystem
+        insn51 -.-> insn52
+        insn53["0x8ac  nop"]:::insnSystem
+        insn52 -.-> insn53
+        insn54["0x8b0  nop"]:::insnSystem
+        insn53 -.-> insn54
+        insn55["0x8b4  nop"]:::insnSystem
+        insn54 -.-> insn55
+        insn56["0x8b8  nop"]:::insnSystem
+        insn55 -.-> insn56
+        insn57["0x8bc  nop"]:::insnSystem
+        insn56 -.-> insn57
+        insn58["0x8c0  nop"]:::insnSystem
+        insn57 -.-> insn58
+        insn59["0x8c4  nop"]:::insnSystem
+        insn58 -.-> insn59
+        insn60["0x8c8  nop"]:::insnSystem
+        insn59 -.-> insn60
+        insn61["0x8cc  nop"]:::insnSystem
+        insn60 -.-> insn61
+        insn62["0x8d0  nop"]:::insnSystem
+        insn61 -.-> insn62
+        insn63["0x8d4  nop"]:::insnSystem
+        insn62 -.-> insn63
+        insn64["0x8d8  nop"]:::insnSystem
+        insn63 -.-> insn64
+        insn65["0x8dc  nop"]:::insnSystem
+        insn64 -.-> insn65
+        insn66["0x8e0  nop"]:::insnSystem
+        insn65 -.-> insn66
+        insn67["0x8e4  nop"]:::insnSystem
+        insn66 -.-> insn67
+        insn68["0x8e8  nop"]:::insnSystem
+        insn67 -.-> insn68
+        insn69["0x8ec  nop"]:::insnSystem
+        insn68 -.-> insn69
+        insn70["0x8f0  nop"]:::insnSystem
+        insn69 -.-> insn70
+        insn71["0x8f4  nop"]:::insnSystem
+        insn70 -.-> insn71
+        insn72["0x8f8  nop"]:::insnSystem
+        insn71 -.-> insn72
+        insn73["0x8fc  nop"]:::insnSystem
+        insn72 -.-> insn73
+        insn74["0x900  b #0xa44"]:::insnBranch
+        insn73 -.-> insn74
+        insn75["0x904  nop"]:::insnSystem
+        insn74 -.-> insn75
+        insn76["0x908  nop"]:::insnSystem
+        insn75 -.-> insn76
+        insn77["0x90c  nop"]:::insnSystem
+        insn76 -.-> insn77
+        insn78["0x910  nop"]:::insnSystem
+        insn77 -.-> insn78
+        insn79["0x914  nop"]:::insnSystem
+        insn78 -.-> insn79
+        insn80["0x918  nop"]:::insnSystem
+        insn79 -.-> insn80
+        insn81["0x91c  nop"]:::insnSystem
+        insn80 -.-> insn81
+        insn82["0x920  nop"]:::insnSystem
+        insn81 -.-> insn82
+        insn83["0x924  nop"]:::insnSystem
+        insn82 -.-> insn83
+        insn84["0x928  nop"]:::insnSystem
+        insn83 -.-> insn84
+        insn85["0x92c  nop"]:::insnSystem
+        insn84 -.-> insn85
+        insn86["0x930  nop"]:::insnSystem
+        insn85 -.-> insn86
+        insn87["0x934  nop"]:::insnSystem
+        insn86 -.-> insn87
+        insn88["0x938  nop"]:::insnSystem
+        insn87 -.-> insn88
+        insn89["0x93c  nop"]:::insnSystem
+        insn88 -.-> insn89
+        insn90["0x940  nop"]:::insnSystem
+        insn89 -.-> insn90
+        insn91["0x944  nop"]:::insnSystem
+        insn90 -.-> insn91
+        insn92["0x948  nop"]:::insnSystem
+        insn91 -.-> insn92
+        insn93["0x94c  nop"]:::insnSystem
+        insn92 -.-> insn93
+        insn94["0x950  nop"]:::insnSystem
+        insn93 -.-> insn94
+        insn95["0x954  nop"]:::insnSystem
+        insn94 -.-> insn95
+        insn96["0x958  nop"]:::insnSystem
+        insn95 -.-> insn96
+        insn97["0x95c  nop"]:::insnSystem
+        insn96 -.-> insn97
+        insn98["0x960  nop"]:::insnSystem
+        insn97 -.-> insn98
+        insn99["0x964  nop"]:::insnSystem
+        insn98 -.-> insn99
+        insn100["0x968  nop"]:::insnSystem
+        insn99 -.-> insn100
+        insn101["0x96c  nop"]:::insnSystem
+        insn100 -.-> insn101
+        insn102["0x970  nop"]:::insnSystem
+        insn101 -.-> insn102
+        insn103["0x974  nop"]:::insnSystem
+        insn102 -.-> insn103
+        insn104["0x978  nop"]:::insnSystem
+        insn103 -.-> insn104
+        insn105["0x97c  nop"]:::insnSystem
+        insn104 -.-> insn105
+        insn106["0x980  b #0xa44"]:::insnBranch
+        insn105 -.-> insn106
+        insn107["0x984  nop"]:::insnSystem
+        insn106 -.-> insn107
+        insn108["0x988  nop"]:::insnSystem
+        insn107 -.-> insn108
+        insn109["0x98c  nop"]:::insnSystem
+        insn108 -.-> insn109
+        insn110["0x990  nop"]:::insnSystem
+        insn109 -.-> insn110
+        insn111["0x994  nop"]:::insnSystem
+        insn110 -.-> insn111
+        insn112["0x998  nop"]:::insnSystem
+        insn111 -.-> insn112
+        insn113["0x99c  nop"]:::insnSystem
+        insn112 -.-> insn113
+        insn114["0x9a0  nop"]:::insnSystem
+        insn113 -.-> insn114
+        insn115["0x9a4  nop"]:::insnSystem
+        insn114 -.-> insn115
+        insn116["0x9a8  nop"]:::insnSystem
+        insn115 -.-> insn116
+        insn117["0x9ac  nop"]:::insnSystem
+        insn116 -.-> insn117
+        insn118["0x9b0  nop"]:::insnSystem
+        insn117 -.-> insn118
+        insn119["0x9b4  nop"]:::insnSystem
+        insn118 -.-> insn119
+        insn120["0x9b8  nop"]:::insnSystem
+        insn119 -.-> insn120
+        insn121["0x9bc  nop"]:::insnSystem
+        insn120 -.-> insn121
+        insn122["0x9c0  nop"]:::insnSystem
+        insn121 -.-> insn122
+        insn123["0x9c4  nop"]:::insnSystem
+        insn122 -.-> insn123
+        insn124["0x9c8  nop"]:::insnSystem
+        insn123 -.-> insn124
+        insn125["0x9cc  nop"]:::insnSystem
+        insn124 -.-> insn125
+        insn126["0x9d0  nop"]:::insnSystem
+        insn125 -.-> insn126
+        insn127["0x9d4  nop"]:::insnSystem
+        insn126 -.-> insn127
+        insn128["0x9d8  nop"]:::insnSystem
+        insn127 -.-> insn128
+        insn129["0x9dc  nop"]:::insnSystem
+        insn128 -.-> insn129
+        insn130["0x9e0  nop"]:::insnSystem
+        insn129 -.-> insn130
+        insn131["0x9e4  nop"]:::insnSystem
+        insn130 -.-> insn131
+        insn132["0x9e8  nop"]:::insnSystem
+        insn131 -.-> insn132
+        insn133["0x9ec  nop"]:::insnSystem
+        insn132 -.-> insn133
+        insn134["0x9f0  nop"]:::insnSystem
+        insn133 -.-> insn134
+        insn135["0x9f4  nop"]:::insnSystem
+        insn134 -.-> insn135
+        insn136["0x9f8  nop"]:::insnSystem
+        insn135 -.-> insn136
+        insn137["0x9fc  nop"]:::insnSystem
+        insn136 -.-> insn137
+      end
+      style SEC1 fill:#ffffff,stroke:#117a65,stroke-width:1.5px,color:#0b5345;
+      subgraph SEC2[".text<br/>R-X | 0xa00..0xa4c | mem 0x4c bytes | file 0x4c bytes"]
+        direction TB
+        insn138["0xa00  isb"]:::insnSystem
+        insn139["0xa04  isb"]:::insnSystem
+        insn138 -.-> insn139
+        insn140["0xa08  isb"]:::insnSystem
+        insn139 -.-> insn140
+        insn141["0xa0c  isb"]:::insnSystem
+        insn140 -.-> insn141
+        insn142["0xa10  isb"]:::insnSystem
+        insn141 -.-> insn142
+        insn143["0xa14  isb"]:::insnSystem
+        insn142 -.-> insn143
+        insn144["0xa18  isb"]:::insnSystem
+        insn143 -.-> insn144
+        insn145["0xa1c  isb"]:::insnSystem
+        insn144 -.-> insn145
+        insn146["0xa20  ret"]:::insnReturn
+        insn145 -.-> insn146
+        insn147["0xa24  adrp x8, #0x20000000"]:::insnAlu
+        insn146 -.-> insn147
+        insn148["0xa28  ldr w9, (x8)"]:::insnMemory
+        insn147 -.-> insn148
+        insn149["0xa2c  add w9, w9, #1"]:::insnAlu
+        insn148 -.-> insn149
+        insn150["0xa30  str w9, (x8)"]:::insnMemory
+        insn149 -.-> insn150
+        insn151["0xa34  ret"]:::insnReturn
+        insn150 -.-> insn151
+        insn152["0xa38  str x30, (sp, #-0x10)!"]:::insnMemory
+        insn151 -.-> insn152
+        insn153["0xa3c  bl #0xa00"]:::insnCall
+        insn152 -.-> insn153
+        insn154["0xa40  b #0xa3c"]:::insnBranch
+        insn153 -.-> insn154
+        insn155["0xa44  wfi"]:::insnSystem
+        insn154 -.-> insn155
+        insn156["0xa48  b #0xa44"]:::insnBranch
+        insn155 -.-> insn156
+      end
+      style SEC2 fill:#ffffff,stroke:#117a65,stroke-width:1.5px,color:#0b5345;
+    end
+    style SEG0 fill:#e8f8f5,stroke:#117a65,stroke-width:2px,color:#0b5345;
+    subgraph SEG1["LOAD (PT_LOAD) 0x20000000..0x20000004<br/>RW- | file 0x20000 + 0x0 bytes | mem 0x4 bytes | align 0x10000 bytes"]
+      direction TB
+      subgraph SEC3[".bss<br/>RW- | 0x20000000..0x20000004 | mem 0x4 bytes | file 0x0 bytes | NOBITS (zero-filled)"]
+        direction TB
+        SEC3_empty["no file-backed bytes (zero-filled at run time)"]:::elfNote
+      end
+      style SEC3 fill:#ffffff,stroke:#b9770e,stroke-width:1.5px,color:#7e5109;
+    end
+    style SEG1 fill:#fef5e7,stroke:#b9770e,stroke-width:2px,color:#7e5109;
+    ELF_META["4 non-allocated section(s) not shown (symbols/debug/metadata)"]:::elfNote
+  end
+  subgraph LEGEND["Legend"]
+    direction LR
+    legend_rx["LOAD R-X<br/>read + execute: code"]:::segmentRx
+    legend_rw["LOAD RW-<br/>read + write: data / BSS"]:::segmentRw
+    legend_r["LOAD R--<br/>read-only: constants / vector table"]:::segmentR
+    legend_rwx["LOAD RWX<br/>writable + executable (unusual)"]:::segmentRwx
+    legend_call["call / bl / jal"]:::insnCall
+    legend_branch["conditional / unconditional branch"]:::insnBranch
+    legend_return["return / interrupt return"]:::insnReturn
+    legend_stack["push / pop / stack frame"]:::insnStack
+    legend_memory["load / store"]:::insnMemory
+    legend_alu["arithmetic / logic / move"]:::insnAlu
+    legend_system["barrier / system / CSR"]:::insnSystem
+    legend_note["dashed sequence = linear disassembly order<br/>use --view cfg for control flow"]:::elfNote
+  end

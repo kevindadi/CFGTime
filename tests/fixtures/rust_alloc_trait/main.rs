@@ -11,8 +11,23 @@ extern crate alloc;
 
 use alloc::boxed::Box;
 use core::alloc::{GlobalAlloc, Layout};
+use core::arch::global_asm;
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicUsize, Ordering};
+
+global_asm!(
+    ".section .init, \"ax\"",
+    ".globl _start",
+    ".type _start, @function",
+    "_start:",
+    "    adrp x0, _stack_top",
+    "    add x0, x0, :lo12:_stack_top",
+    "    mov sp, x0",
+    "    bl main",
+    "1:",
+    "    wfi",
+    "    b 1b",
+);
 
 struct Bump {
     heap: UnsafeCell<[u8; 4096]>,
@@ -87,8 +102,8 @@ fn run(flag: u32) -> u32 {
     value
 }
 
-#[cortex_m_rt::entry]
-fn main() -> ! {
+#[unsafe(no_mangle)]
+pub extern "C" fn main() -> ! {
     let flag = core::hint::black_box(1u32);
     core::hint::black_box(run(flag));
     loop {

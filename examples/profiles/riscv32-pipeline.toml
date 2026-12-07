@@ -1,0 +1,41 @@
+schema_version = 2
+id = "board:riscv32-pipeline"
+name = "RISC-V 32 pipeline example profile"
+arch = "riscv32"
+cpu = "riscv32-bounded"
+
+[clocks.core]
+hz = 160_000_000
+confidence = "high"
+
+[[memory]]
+name = "flash"
+start = 0x2000_0000
+size = 0x0008_0000
+kind = "flash"
+executable = true
+fetch_wait_states = 1
+
+[[memory]]
+name = "sram"
+start = 0x8000_0000
+size = 0x0002_0000
+kind = "ram"
+executable = false
+
+[pipeline]
+issue_width = 1
+branch_penalty = { min = 1, max = 2 }
+
+[pipeline.resources]
+alu = 1
+load_store = 1
+
+[pipeline.forwarding]
+default_latency = 1
+
+[[pipeline.instructions]]
+mnemonic = "lw"
+resources = ["load_store"]
+latency = 2
+occupancy = 2

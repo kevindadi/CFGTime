@@ -1,0 +1,58 @@
+digraph cfg {
+  rankdir=LR;
+  graph [fontname="Helvetica", label="cfgtime function CFG", labelloc=t];
+  node [fontname="Helvetica", fontsize=9, shape=box, style="rounded,filled", fillcolor="#ffffff", color="#555555"];
+  edge [fontname="Helvetica", fontsize=8];
+  subgraph cluster_cfg_0 {
+    label="_start\n0x0"; labeljust=l; fontsize=10; color="#999999";
+    "bb:0x0" [label="bb 0x0\n8 insn\nadrp x0, #0x20020000\nadd x0, x0, #0\nmov sp, x0\nnop\nadr x1, #0x800\nmsr vbar_el1, x1\nisb\nbl #0xa38\n1 call(s)\nnoreturn"];
+    "bb:0x0" -> "call:fn:0xa38" [label="noreturn call", color="#117a65", fontcolor="#117a65", style=dashed];
+  }
+  subgraph cluster_cfg_1 {
+    label="_vectors\n0x800"; labeljust=l; fontsize=10; color="#999999";
+    "bb:0x800" [label="bb 0x800\n1 insn\nb #0xa44\n1 call(s)\nnoreturn"];
+    "bb:0x800" -> "call:fn:0xa44" [label="noreturn call", color="#117a65", fontcolor="#117a65", style=dashed];
+  }
+  subgraph cluster_cfg_2 {
+    label="sub_0x880\n0x880"; labeljust=l; fontsize=10; color="#999999";
+    "bb:0x880" [label="bb 0x880\n1 insn\nb #0xa24\n1 call(s)"];
+    "bb:0x880" -> "call:fn:0xa24" [label="tail call", color="#117a65", fontcolor="#117a65", style=dashed];
+  }
+  subgraph cluster_cfg_3 {
+    label="sub_0x900\n0x900"; labeljust=l; fontsize=10; color="#999999";
+    "bb:0x900" [label="bb 0x900\n1 insn\nb #0xa44\n1 call(s)\nnoreturn"];
+    "bb:0x900" -> "call:fn:0xa44" [label="noreturn call", color="#117a65", fontcolor="#117a65", style=dashed];
+  }
+  subgraph cluster_cfg_4 {
+    label="sub_0x980\n0x980"; labeljust=l; fontsize=10; color="#999999";
+    "bb:0x980" [label="bb 0x980\n1 insn\nb #0xa44\n1 call(s)\nnoreturn"];
+    "bb:0x980" -> "call:fn:0xa44" [label="noreturn call", color="#117a65", fontcolor="#117a65", style=dashed];
+  }
+  subgraph cluster_cfg_5 {
+    label="aarch64_baremetal_isr::delay\n0xa00"; labeljust=l; fontsize=10; color="#999999";
+    "bb:0xa00" [label="bb 0xa00\n9 insn\nisb\nisb\nisb\nisb\nisb\nisb\nisb\nisb\n... +1 insn"];
+  }
+  subgraph cluster_cfg_6 {
+    label="irq_handler\n0xa24"; labeljust=l; fontsize=10; color="#999999";
+    "bb:0xa24" [label="bb 0xa24\n5 insn\nadrp x8, #0x20000000\nldr w9, [x8]\nadd w9, w9, #1\nstr w9, [x8]\nret"];
+  }
+  subgraph cluster_cfg_7 {
+    label="main\n0xa38"; labeljust=l; fontsize=10; color="#999999";
+    "bb:0xa38" [label="bb 0xa38\n1 insn\nstr x30, [sp, #-0x10]!"];
+    "bb:0xa3c" [label="bb 0xa3c\n1 insn\nbl #0xa00\n1 call(s)"];
+    "bb:0xa40" [label="bb 0xa40\n1 insn\nb #0xa3c"];
+    "bb:0xa38" -> "bb:0xa3c" [label="fallthrough", color="#777777", style="solid"];
+    "bb:0xa3c" -> "bb:0xa40" [label="return", color="#4a6fa5", style="solid"];
+    "bb:0xa40" -> "bb:0xa3c" [label="jump", color="#333333", style="bold"];
+    "bb:0xa3c" -> "call:fn:0xa00" [label="call", color="#117a65", fontcolor="#117a65", style=dashed];
+  }
+  subgraph cluster_cfg_8 {
+    label="sync_exception_handler\n0xa44"; labeljust=l; fontsize=10; color="#999999";
+    "bb:0xa44" [label="bb 0xa44\n2 insn\nwfi\nb #0xa44"];
+    "bb:0xa44" -> "bb:0xa44" [label="jump", color="#333333", style="bold"];
+  }
+  "call:fn:0xa00" [label="aarch64_baremetal_isr::delay\n0xa00", shape=note, style="dashed,filled", fillcolor="#f4f6f7", color="#999999"];
+  "call:fn:0xa24" [label="irq_handler\n0xa24", shape=note, style="dashed,filled", fillcolor="#f4f6f7", color="#999999"];
+  "call:fn:0xa38" [label="main\n0xa38", shape=note, style="dashed,filled", fillcolor="#f4f6f7", color="#999999"];
+  "call:fn:0xa44" [label="sync_exception_handler\n0xa44", shape=note, style="dashed,filled", fillcolor="#f4f6f7", color="#999999"];
+}

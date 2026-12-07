@@ -1,0 +1,34 @@
+schema_version = 2
+id = "board:riscv32-dcache"
+name = "RISC-V 32 data-cache example profile"
+arch = "riscv32"
+cpu = "riscv32-bounded"
+
+[clocks.core]
+hz = 160_000_000
+confidence = "high"
+
+[[memory]]
+name = "flash"
+start = 0x2000_0000
+size = 0x0008_0000
+kind = "flash"
+executable = true
+fetch_wait_states = 1
+
+[[memory]]
+name = "sram"
+start = 0x8000_0000
+size = 0x0002_0000
+kind = "ram"
+executable = false
+
+[data_cache]
+size = 32768
+line_bytes = 32
+ways = 4
+replacement = "lru"
+miss_penalty = 20
+write_allocate = true
+invalidate_on_call = true
+max_states = 128

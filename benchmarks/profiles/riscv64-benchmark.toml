@@ -1,0 +1,29 @@
+schema_version = 2
+id = "bench:riscv64-bounded"
+name = "RISC-V 64 benchmark profile"
+arch = "riscv64"
+cpu = "riscv64-bounded"
+
+[clocks.core]
+hz = 200_000_000
+confidence = "high"
+
+[[memory]]
+name = "flash"
+start = 0x2000_0000
+size = 0x0008_0000
+kind = "flash"
+executable = true
+
+[[memory]]
+name = "sram"
+start = 0x8000_0000
+size = 0x0002_0000
+kind = "ram"
+executable = false
+
+[wcet]
+auto_loop_bounds = true
+default_loop_bound = 8
+max_states = 20_000
+bound_nonterminating_loops = true

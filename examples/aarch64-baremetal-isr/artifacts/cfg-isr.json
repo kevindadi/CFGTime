@@ -1,0 +1,1252 @@
+{
+  "cfg_schema_version": "2.45",
+  "image": {
+    "path": "examples\\aarch64-baremetal-isr\\artifacts\\aarch64-baremetal-isr.elf",
+    "arch": "aarch64",
+    "endianness": "little",
+    "entry": "0x0",
+    "elf_type": "exec",
+    "has_symbols": true,
+    "has_debug_info": true,
+    "has_relocations": false
+  },
+  "timing": {
+    "models": [
+      {
+        "id": "aarch64-bounded",
+        "arch": "aarch64",
+        "core": "bounded single-issue in-order AArch64",
+        "determinism": "bounded",
+        "table_version": "0.3.0-bounded",
+        "params": {
+          "extras": {
+            "base_memory_model": "single-cycle",
+            "bounded_semantics": "abstract-single-issue-in-order",
+            "branch_allowance": "included-in-class-upper-bounds",
+            "pipeline_overlap": "none"
+          }
+        },
+        "caveats": [
+          "Core-cycle estimate excludes flash wait states, bus contention, interrupts and caches.",
+          "Bounded abstract AArch64 model: additive per-instruction upper bounds for a single-issue in-order core. Base costs assume single-cycle instruction/data memory and include a branch/call/return allowance; caches, memory latency, multicore interference and exceptions require a board profile or are unmodeled."
+        ]
+      }
+    ],
+    "frequency_domains": [
+      {
+        "id": "clk:core",
+        "name": "core",
+        "hz": 400000000,
+        "source": "cli",
+        "confidence": "high"
+      }
+    ],
+    "default_frequency_domain": "clk:core",
+    "caveats": [
+      "Static timing estimates are not WCET bounds; loop bounds and execution counts are not proven by the timing table."
+    ]
+  },
+  "roots": [
+    {
+      "function": "fn:0x0",
+      "kind": "startup",
+      "name": "startup",
+      "confidence": "high"
+    },
+    {
+      "function": "fn:0xa24",
+      "kind": "isr",
+      "name": "irq_handler",
+      "vector": 1,
+      "confidence": "high"
+    },
+    {
+      "function": "fn:0xa38",
+      "kind": "main",
+      "name": "main",
+      "confidence": "high"
+    },
+    {
+      "function": "fn:0xa44",
+      "kind": "isr",
+      "name": "sync_exception_handler",
+      "vector": 0,
+      "confidence": "high"
+    }
+  ],
+  "calls": [
+    {
+      "caller": "fn:0x0",
+      "callee": "fn:0xa38",
+      "site": "0x1c",
+      "direct": true,
+      "tail": false,
+      "conditional": false,
+      "heuristic": false,
+      "unresolved": false,
+      "confidence": "high"
+    },
+    {
+      "caller": "fn:0x800",
+      "callee": "fn:0xa44",
+      "site": "0x800",
+      "direct": true,
+      "tail": true,
+      "conditional": false,
+      "heuristic": false,
+      "unresolved": false,
+      "confidence": "high"
+    },
+    {
+      "caller": "fn:0x880",
+      "callee": "fn:0xa24",
+      "site": "0x880",
+      "direct": true,
+      "tail": true,
+      "conditional": false,
+      "heuristic": false,
+      "unresolved": false,
+      "confidence": "high"
+    },
+    {
+      "caller": "fn:0x900",
+      "callee": "fn:0xa44",
+      "site": "0x900",
+      "direct": true,
+      "tail": true,
+      "conditional": false,
+      "heuristic": false,
+      "unresolved": false,
+      "confidence": "high"
+    },
+    {
+      "caller": "fn:0x980",
+      "callee": "fn:0xa44",
+      "site": "0x980",
+      "direct": true,
+      "tail": true,
+      "conditional": false,
+      "heuristic": false,
+      "unresolved": false,
+      "confidence": "high"
+    },
+    {
+      "caller": "fn:0xa38",
+      "callee": "fn:0xa00",
+      "site": "0xa3c",
+      "direct": true,
+      "tail": false,
+      "conditional": false,
+      "heuristic": false,
+      "unresolved": false,
+      "confidence": "high"
+    }
+  ],
+  "functions": [
+    {
+      "id": "fn:0x0",
+      "primary_name": "_start",
+      "demangled_name": null,
+      "symbols": [
+        "_start"
+      ],
+      "language": "unknown",
+      "kind": "entry",
+      "address": "0x0",
+      "size": 40,
+      "section": ".init",
+      "source": null,
+      "noreturn": "control-flow",
+      "entry": "bb:0x0",
+      "blocks": [
+        {
+          "id": "bb:0x0",
+          "address": "0x0",
+          "size": 32,
+          "instructions": [
+            {
+              "address": "0x0",
+              "size": 4,
+              "bytes": "00011090",
+              "mnemonic": "adrp",
+              "operands": "x0, #0x20020000",
+              "text": "adrp x0, #0x20020000",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": null
+            },
+            {
+              "address": "0x4",
+              "size": 4,
+              "bytes": "00000091",
+              "mnemonic": "add",
+              "operands": "x0, x0, #0",
+              "text": "add x0, x0, #0",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": null
+            },
+            {
+              "address": "0x8",
+              "size": 4,
+              "bytes": "1f000091",
+              "mnemonic": "mov",
+              "operands": "sp, x0",
+              "text": "mov sp, x0",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": null
+            },
+            {
+              "address": "0xc",
+              "size": 4,
+              "bytes": "1f2003d5",
+              "mnemonic": "nop",
+              "operands": "",
+              "text": "nop",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": null
+            },
+            {
+              "address": "0x10",
+              "size": 4,
+              "bytes": "813f0010",
+              "mnemonic": "adr",
+              "operands": "x1, #0x800",
+              "text": "adr x1, #0x800",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": null
+            },
+            {
+              "address": "0x14",
+              "size": 4,
+              "bytes": "01c018d5",
+              "mnemonic": "msr",
+              "operands": "vbar_el1, x1",
+              "text": "msr vbar_el1, x1",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": null
+            },
+            {
+              "address": "0x18",
+              "size": 4,
+              "bytes": "df3f03d5",
+              "mnemonic": "isb",
+              "operands": "",
+              "text": "isb",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": null
+            },
+            {
+              "address": "0x1c",
+              "size": 4,
+              "bytes": "87020094",
+              "mnemonic": "bl",
+              "operands": "#0xa38",
+              "text": "bl #0xa38",
+              "is_call": true,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": "0xa38",
+              "indirect": null,
+              "source": null
+            }
+          ],
+          "calls": [
+            {
+              "site": "0x1c",
+              "target": "0xa38",
+              "target_function": "fn:0xa38",
+              "target_name": "main",
+              "direct": true,
+              "tail": false,
+              "conditional": false,
+              "heuristic": false,
+              "unresolved": false,
+              "noreturn": true
+            }
+          ],
+          "cycles": {
+            "min": 8.0,
+            "max": 108.0
+          },
+          "terminator": "noreturn-call"
+        }
+      ],
+      "edges": [],
+      "recovered_calls": []
+    },
+    {
+      "id": "fn:0x800",
+      "primary_name": "_vectors",
+      "demangled_name": null,
+      "symbols": [
+        "_vectors"
+      ],
+      "language": "unknown",
+      "kind": "normal",
+      "address": "0x800",
+      "size": 128,
+      "section": ".vectors",
+      "source": null,
+      "noreturn": "control-flow",
+      "entry": "bb:0x800",
+      "blocks": [
+        {
+          "id": "bb:0x800",
+          "address": "0x800",
+          "size": 4,
+          "instructions": [
+            {
+              "address": "0x800",
+              "size": 4,
+              "bytes": "91000014",
+              "mnemonic": "b",
+              "operands": "#0xa44",
+              "text": "b #0xa44",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": "0xa44",
+              "indirect": null,
+              "source": null
+            }
+          ],
+          "calls": [
+            {
+              "site": "0x800",
+              "target": "0xa44",
+              "target_function": "fn:0xa44",
+              "target_name": "sync_exception_handler",
+              "direct": true,
+              "tail": true,
+              "conditional": false,
+              "heuristic": false,
+              "unresolved": false,
+              "noreturn": true
+            }
+          ],
+          "cycles": {
+            "min": 1.0,
+            "max": 20.0
+          },
+          "terminator": "jump"
+        }
+      ],
+      "edges": [],
+      "recovered_calls": []
+    },
+    {
+      "id": "fn:0x880",
+      "primary_name": "sub_0x880",
+      "demangled_name": null,
+      "symbols": [],
+      "language": "unknown",
+      "kind": "normal",
+      "address": "0x880",
+      "size": 128,
+      "section": ".vectors",
+      "source": null,
+      "entry": "bb:0x880",
+      "blocks": [
+        {
+          "id": "bb:0x880",
+          "address": "0x880",
+          "size": 4,
+          "instructions": [
+            {
+              "address": "0x880",
+              "size": 4,
+              "bytes": "69000014",
+              "mnemonic": "b",
+              "operands": "#0xa24",
+              "text": "b #0xa24",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": "0xa24",
+              "indirect": null,
+              "source": null
+            }
+          ],
+          "calls": [
+            {
+              "site": "0x880",
+              "target": "0xa24",
+              "target_function": "fn:0xa24",
+              "target_name": "irq_handler",
+              "direct": true,
+              "tail": true,
+              "conditional": false,
+              "heuristic": false,
+              "unresolved": false
+            }
+          ],
+          "cycles": {
+            "min": 1.0,
+            "max": 20.0
+          },
+          "terminator": "jump"
+        }
+      ],
+      "edges": [],
+      "recovered_calls": []
+    },
+    {
+      "id": "fn:0x900",
+      "primary_name": "sub_0x900",
+      "demangled_name": null,
+      "symbols": [],
+      "language": "unknown",
+      "kind": "normal",
+      "address": "0x900",
+      "size": 128,
+      "section": ".vectors",
+      "source": null,
+      "noreturn": "control-flow",
+      "entry": "bb:0x900",
+      "blocks": [
+        {
+          "id": "bb:0x900",
+          "address": "0x900",
+          "size": 4,
+          "instructions": [
+            {
+              "address": "0x900",
+              "size": 4,
+              "bytes": "51000014",
+              "mnemonic": "b",
+              "operands": "#0xa44",
+              "text": "b #0xa44",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": "0xa44",
+              "indirect": null,
+              "source": null
+            }
+          ],
+          "calls": [
+            {
+              "site": "0x900",
+              "target": "0xa44",
+              "target_function": "fn:0xa44",
+              "target_name": "sync_exception_handler",
+              "direct": true,
+              "tail": true,
+              "conditional": false,
+              "heuristic": false,
+              "unresolved": false,
+              "noreturn": true
+            }
+          ],
+          "cycles": {
+            "min": 1.0,
+            "max": 20.0
+          },
+          "terminator": "jump"
+        }
+      ],
+      "edges": [],
+      "recovered_calls": []
+    },
+    {
+      "id": "fn:0x980",
+      "primary_name": "sub_0x980",
+      "demangled_name": null,
+      "symbols": [],
+      "language": "unknown",
+      "kind": "normal",
+      "address": "0x980",
+      "size": 128,
+      "section": ".vectors",
+      "source": null,
+      "noreturn": "control-flow",
+      "entry": "bb:0x980",
+      "blocks": [
+        {
+          "id": "bb:0x980",
+          "address": "0x980",
+          "size": 4,
+          "instructions": [
+            {
+              "address": "0x980",
+              "size": 4,
+              "bytes": "31000014",
+              "mnemonic": "b",
+              "operands": "#0xa44",
+              "text": "b #0xa44",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": "0xa44",
+              "indirect": null,
+              "source": null
+            }
+          ],
+          "calls": [
+            {
+              "site": "0x980",
+              "target": "0xa44",
+              "target_function": "fn:0xa44",
+              "target_name": "sync_exception_handler",
+              "direct": true,
+              "tail": true,
+              "conditional": false,
+              "heuristic": false,
+              "unresolved": false,
+              "noreturn": true
+            }
+          ],
+          "cycles": {
+            "min": 1.0,
+            "max": 20.0
+          },
+          "terminator": "jump"
+        }
+      ],
+      "edges": [],
+      "recovered_calls": []
+    },
+    {
+      "id": "fn:0xa00",
+      "primary_name": "aarch64_baremetal_isr[c5053a664278162c]::delay",
+      "demangled_name": "aarch64_baremetal_isr[c5053a664278162c]::delay",
+      "symbols": [
+        "_RNvCsgUJzFmzd1KW_21aarch64_baremetal_isr5delay"
+      ],
+      "language": "rust",
+      "kind": "normal",
+      "address": "0xa00",
+      "size": 36,
+      "section": ".text",
+      "source": {
+        "file": "common.rs",
+        "line": 14,
+        "column": 9
+      },
+      "inline_frames": [
+        {
+          "name": "core::hint::spin_loop",
+          "linkage_name": "_RNvNtCshqxHDxQPt8y_4core4hint9spin_loop",
+          "call_site": {
+            "file": "main.rs",
+            "line": 44,
+            "column": 9
+          },
+          "low": "0xa00",
+          "high": "0xa20",
+          "depth": 4
+        },
+        {
+          "name": "core::core_arch::arm_shared::barrier::__isb::<core::core_arch::arm_shared::barrier::common::SY>",
+          "linkage_name": "_RINvNtNtNtCshqxHDxQPt8y_4core9core_arch10arm_shared7barrier5___isbNtNtB2_6common2SYECsgUJzFmzd1KW_21aarch64_baremetal_isr",
+          "call_site": {
+            "file": "hint.rs",
+            "line": 293,
+            "column": 22
+          },
+          "low": "0xa00",
+          "high": "0xa20",
+          "depth": 5
+        },
+        {
+          "name": "<core::core_arch::arm_shared::barrier::common::SY as core::core_arch::arm_shared::sealed::Isb>::__isb",
+          "linkage_name": "_RNvXNtNtNtNtCshqxHDxQPt8y_4core9core_arch10arm_shared7barrier6commonNtB2_2SYNtNtB6_6sealed3Isb5___isb",
+          "call_site": {
+            "file": "mod.rs",
+            "line": 144,
+            "column": 9
+          },
+          "low": "0xa00",
+          "high": "0xa20",
+          "depth": 6
+        }
+      ],
+      "entry": "bb:0xa00",
+      "blocks": [
+        {
+          "id": "bb:0xa00",
+          "address": "0xa00",
+          "size": 36,
+          "instructions": [
+            {
+              "address": "0xa00",
+              "size": 4,
+              "bytes": "df3f03d5",
+              "mnemonic": "isb",
+              "operands": "",
+              "text": "isb",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "common.rs",
+                "line": 14,
+                "column": 9
+              }
+            },
+            {
+              "address": "0xa04",
+              "size": 4,
+              "bytes": "df3f03d5",
+              "mnemonic": "isb",
+              "operands": "",
+              "text": "isb",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "common.rs",
+                "line": 14,
+                "column": 9
+              }
+            },
+            {
+              "address": "0xa08",
+              "size": 4,
+              "bytes": "df3f03d5",
+              "mnemonic": "isb",
+              "operands": "",
+              "text": "isb",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "common.rs",
+                "line": 14,
+                "column": 9
+              }
+            },
+            {
+              "address": "0xa0c",
+              "size": 4,
+              "bytes": "df3f03d5",
+              "mnemonic": "isb",
+              "operands": "",
+              "text": "isb",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "common.rs",
+                "line": 14,
+                "column": 9
+              }
+            },
+            {
+              "address": "0xa10",
+              "size": 4,
+              "bytes": "df3f03d5",
+              "mnemonic": "isb",
+              "operands": "",
+              "text": "isb",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "common.rs",
+                "line": 14,
+                "column": 9
+              }
+            },
+            {
+              "address": "0xa14",
+              "size": 4,
+              "bytes": "df3f03d5",
+              "mnemonic": "isb",
+              "operands": "",
+              "text": "isb",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "common.rs",
+                "line": 14,
+                "column": 9
+              }
+            },
+            {
+              "address": "0xa18",
+              "size": 4,
+              "bytes": "df3f03d5",
+              "mnemonic": "isb",
+              "operands": "",
+              "text": "isb",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "common.rs",
+                "line": 14,
+                "column": 9
+              }
+            },
+            {
+              "address": "0xa1c",
+              "size": 4,
+              "bytes": "df3f03d5",
+              "mnemonic": "isb",
+              "operands": "",
+              "text": "isb",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "common.rs",
+                "line": 14,
+                "column": 9
+              }
+            },
+            {
+              "address": "0xa20",
+              "size": 4,
+              "bytes": "c0035fd6",
+              "mnemonic": "ret",
+              "operands": "",
+              "text": "ret",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": true,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "main.rs",
+                "line": 46,
+                "column": 2
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 9.0,
+            "max": 532.0
+          },
+          "terminator": "return"
+        }
+      ],
+      "edges": [],
+      "recovered_calls": []
+    },
+    {
+      "id": "fn:0xa24",
+      "primary_name": "irq_handler",
+      "demangled_name": null,
+      "symbols": [
+        "irq_handler"
+      ],
+      "language": "unknown",
+      "kind": "isr",
+      "address": "0xa24",
+      "size": 20,
+      "section": ".text",
+      "source": {
+        "file": "atomic.rs",
+        "line": 4319,
+        "column": 24
+      },
+      "inline_frames": [
+        {
+          "name": "<core::sync::atomic::Atomic<u32>>::load",
+          "linkage_name": "_RNvMsS_NtNtCshqxHDxQPt8y_4core4sync6atomicINtB5_6AtomicmE4load",
+          "call_site": {
+            "file": "main.rs",
+            "line": 64,
+            "column": 29
+          },
+          "low": "0xa24",
+          "high": "0xa2c",
+          "depth": 3
+        },
+        {
+          "name": "core::sync::atomic::atomic_load::<u32, false>",
+          "linkage_name": "_RINvNtNtCshqxHDxQPt8y_4core4sync6atomic11atomic_loadmKb0_ECsgUJzFmzd1KW_21aarch64_baremetal_isr",
+          "call_site": {
+            "file": "atomic.rs",
+            "line": 3143,
+            "column": 26
+          },
+          "low": "0xa24",
+          "high": "0xa2c",
+          "depth": 4
+        },
+        {
+          "name": "<u32>::wrapping_add",
+          "linkage_name": "_RNvMs6_NtCshqxHDxQPt8y_4core3numm12wrapping_add",
+          "call_site": {
+            "file": "main.rs",
+            "line": 64,
+            "column": 53
+          },
+          "low": "0xa2c",
+          "high": "0xa30",
+          "depth": 3
+        },
+        {
+          "name": "<core::sync::atomic::Atomic<u32>>::store",
+          "linkage_name": "_RNvMsS_NtNtCshqxHDxQPt8y_4core4sync6atomicINtB5_6AtomicmE5store",
+          "call_site": {
+            "file": "main.rs",
+            "line": 65,
+            "column": 17
+          },
+          "low": "0xa30",
+          "high": "0xa34",
+          "depth": 4
+        },
+        {
+          "name": "core::sync::atomic::atomic_store::<u32, false>",
+          "linkage_name": "_RINvNtNtCshqxHDxQPt8y_4core4sync6atomic12atomic_storemKb0_ECsgUJzFmzd1KW_21aarch64_baremetal_isr",
+          "call_site": {
+            "file": "atomic.rs",
+            "line": 3222,
+            "column": 26
+          },
+          "low": "0xa30",
+          "high": "0xa34",
+          "depth": 5
+        }
+      ],
+      "entry": "bb:0xa24",
+      "blocks": [
+        {
+          "id": "bb:0xa24",
+          "address": "0xa24",
+          "size": 20,
+          "instructions": [
+            {
+              "address": "0xa24",
+              "size": 4,
+              "bytes": "08001090",
+              "mnemonic": "adrp",
+              "operands": "x8, #0x20000000",
+              "text": "adrp x8, #0x20000000",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "atomic.rs",
+                "line": 4319,
+                "column": 24
+              }
+            },
+            {
+              "address": "0xa28",
+              "size": 4,
+              "bytes": "090140b9",
+              "mnemonic": "ldr",
+              "operands": "w9, [x8]",
+              "text": "ldr w9, [x8]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "read",
+                  "address": "0x20000000",
+                  "width": 4,
+                  "resolution": "register",
+                  "base": "x8",
+                  "disp": 0
+                }
+              ],
+              "source": {
+                "file": "atomic.rs",
+                "line": 4319,
+                "column": 24
+              }
+            },
+            {
+              "address": "0xa2c",
+              "size": 4,
+              "bytes": "29050011",
+              "mnemonic": "add",
+              "operands": "w9, w9, #1",
+              "text": "add w9, w9, #1",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "uint_macros.rs",
+                "line": 2682,
+                "column": 13
+              }
+            },
+            {
+              "address": "0xa30",
+              "size": 4,
+              "bytes": "090100b9",
+              "mnemonic": "str",
+              "operands": "w9, [x8]",
+              "text": "str w9, [x8]",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "read-write",
+                  "address": "0x20000000",
+                  "width": 4,
+                  "resolution": "register",
+                  "base": "x8",
+                  "disp": 0
+                }
+              ],
+              "source": {
+                "file": "atomic.rs",
+                "line": 4303,
+                "column": 24
+              }
+            },
+            {
+              "address": "0xa34",
+              "size": 4,
+              "bytes": "c0035fd6",
+              "mnemonic": "ret",
+              "operands": "",
+              "text": "ret",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": true,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "main.rs",
+                "line": 67,
+                "column": 2
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 5.0,
+            "max": 36.0
+          },
+          "terminator": "return"
+        }
+      ],
+      "edges": [],
+      "recovered_calls": []
+    },
+    {
+      "id": "fn:0xa38",
+      "primary_name": "main",
+      "demangled_name": null,
+      "symbols": [
+        "main"
+      ],
+      "language": "unknown",
+      "kind": "normal",
+      "address": "0xa38",
+      "size": 12,
+      "section": ".text",
+      "source": {
+        "file": "main.rs",
+        "line": 79
+      },
+      "noreturn": "control-flow",
+      "entry": "bb:0xa38",
+      "blocks": [
+        {
+          "id": "bb:0xa38",
+          "address": "0xa38",
+          "size": 4,
+          "instructions": [
+            {
+              "address": "0xa38",
+              "size": 4,
+              "bytes": "fe0f1ff8",
+              "mnemonic": "str",
+              "operands": "x30, [sp, #-0x10]!",
+              "text": "str x30, [sp, #-0x10]!",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "memory_accesses": [
+                {
+                  "kind": "read-write",
+                  "width": 8,
+                  "resolution": "unresolved",
+                  "base": "sp",
+                  "disp": -16
+                }
+              ],
+              "source": {
+                "file": "main.rs",
+                "line": 79
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 1.0,
+            "max": 4.0
+          },
+          "terminator": "fallthrough"
+        },
+        {
+          "id": "bb:0xa3c",
+          "address": "0xa3c",
+          "size": 4,
+          "instructions": [
+            {
+              "address": "0xa3c",
+              "size": 4,
+              "bytes": "f1ffff97",
+              "mnemonic": "bl",
+              "operands": "#0xa00",
+              "text": "bl #0xa00",
+              "is_call": true,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": "0xa00",
+              "indirect": null,
+              "source": {
+                "file": "main.rs",
+                "line": 83,
+                "column": 9
+              }
+            }
+          ],
+          "calls": [
+            {
+              "site": "0xa3c",
+              "target": "0xa00",
+              "target_function": "fn:0xa00",
+              "target_name": "aarch64_baremetal_isr::delay",
+              "direct": true,
+              "tail": false,
+              "conditional": false,
+              "heuristic": false,
+              "unresolved": false
+            }
+          ],
+          "cycles": {
+            "min": 1.0,
+            "max": 20.0
+          },
+          "terminator": "call"
+        },
+        {
+          "id": "bb:0xa40",
+          "address": "0xa40",
+          "size": 4,
+          "instructions": [
+            {
+              "address": "0xa40",
+              "size": 4,
+              "bytes": "ffffff17",
+              "mnemonic": "b",
+              "operands": "#0xa3c",
+              "text": "b #0xa3c",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": "0xa3c",
+              "indirect": null,
+              "source": {
+                "file": "main.rs",
+                "line": 83,
+                "column": 9
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 1.0,
+            "max": 20.0
+          },
+          "terminator": "jump"
+        }
+      ],
+      "edges": [
+        {
+          "from": "bb:0xa38",
+          "to": "bb:0xa3c",
+          "kind": "fallthrough",
+          "site": "0xa38",
+          "conditional": false
+        },
+        {
+          "from": "bb:0xa3c",
+          "to": "bb:0xa40",
+          "kind": "call-return",
+          "site": "0xa3c",
+          "conditional": false
+        },
+        {
+          "from": "bb:0xa40",
+          "to": "bb:0xa3c",
+          "kind": "jump",
+          "site": "0xa40",
+          "conditional": false
+        }
+      ],
+      "recovered_calls": []
+    },
+    {
+      "id": "fn:0xa44",
+      "primary_name": "sync_exception_handler",
+      "demangled_name": null,
+      "symbols": [
+        "sync_exception_handler"
+      ],
+      "language": "unknown",
+      "kind": "isr",
+      "address": "0xa44",
+      "size": 8,
+      "section": ".text",
+      "source": {
+        "file": "main.rs",
+        "line": 73,
+        "column": 13
+      },
+      "noreturn": "control-flow",
+      "entry": "bb:0xa44",
+      "blocks": [
+        {
+          "id": "bb:0xa44",
+          "address": "0xa44",
+          "size": 8,
+          "instructions": [
+            {
+              "address": "0xa44",
+              "size": 4,
+              "bytes": "7f2003d5",
+              "mnemonic": "wfi",
+              "operands": "",
+              "text": "wfi",
+              "is_call": false,
+              "is_jump": false,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": null,
+              "indirect": null,
+              "source": {
+                "file": "main.rs",
+                "line": 73,
+                "column": 13
+              }
+            },
+            {
+              "address": "0xa48",
+              "size": 4,
+              "bytes": "ffffff17",
+              "mnemonic": "b",
+              "operands": "#0xa44",
+              "text": "b #0xa44",
+              "is_call": false,
+              "is_jump": true,
+              "is_return": false,
+              "is_conditional": false,
+              "direct_target": "0xa44",
+              "indirect": null,
+              "source": {
+                "file": "main.rs",
+                "line": 73,
+                "column": 13
+              }
+            }
+          ],
+          "calls": [],
+          "cycles": {
+            "min": 2.0,
+            "max": 24.0
+          },
+          "terminator": "jump"
+        }
+      ],
+      "edges": [
+        {
+          "from": "bb:0xa44",
+          "to": "bb:0xa44",
+          "kind": "jump",
+          "site": "0xa48",
+          "conditional": false
+        }
+      ],
+      "recovered_calls": []
+    }
+  ],
+  "diagnostics": []
+}

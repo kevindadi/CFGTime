@@ -1,66 +1,41 @@
+ROOT ?= ../..
 CARGO ?= cargo
-CARGO_FLAGS ?=
-ROOT := ../..
-TARGET := thumbv7em-none-eabi
-ARTIFACTS := artifacts
+DOT ?= dot
+TARGET ?= riscv32imac-unknown-none-elf
+CPU ?= riscv32-bounded
+FREQ ?= 160MHz
 
-ELF_ANALYSIS := $(ARTIFACTS)/rust-concurrency-analysis.elf
-ANALYSIS_BIN := target/$(TARGET)/analysis/rust-concurrency
-MAIN_ANALYSIS := rust_concurrency::start_tasks
-EXECUTOR_ANALYSIS := Executor>::run
-TASK_ANALYSIS := sensor_task
-TIMING := --cpu cortex-m4 --freq 168MHz
-TOOL := CARGO_BUILD_TARGET=x86_64-unknown-linux-gnu $(CARGO) run --quiet $(CARGO_FLAGS) --manifest-path $(ROOT)/Cargo.toml -p elf2tdg --
+ANALYSIS_ELF := target/$(TARGET)/analysis/rust-concurrency
+ARTIFACT_ELF := artifacts/rust-concurrency-analysis.elf
 
-.PHONY: all analysis clean
+.PHONY: all elf artifacts check clean
 
-all: analysis
+all: elf artifacts
 
-$(ARTIFACTS):
-	mkdir -p $@
+elf:
+	$(CARGO) build --profile analysis --target $(TARGET)
+	mkdir -p artifacts
+	cp $(ANALYSIS_ELF) $(ARTIFACT_ELF)
 
-$(ANALYSIS_BIN): main.rs Cargo.toml Cargo.lock memory.x .cargo/config.toml
-	$(CARGO) build $(CARGO_FLAGS) --profile analysis --target $(TARGET) --manifest-path Cargo.toml
+artifacts: $(ARTIFACT_ELF)
+	$(CARGO) run --quiet --manifest-path $(ROOT)/Cargo.toml -p cfgtime -- $(ARTIFACT_ELF) --cpu $(CPU) --freq $(FREQ) --view cfg --reachable-from rust_concurrency::start_tasks --format json -o artifacts/cfg-analysis-main.json
+	$(CARGO) run --quiet --manifest-path $(ROOT)/Cargo.toml -p cfgtime -- $(ARTIFACT_ELF) --cpu $(CPU) --freq $(FREQ) --view cfg --reachable-from rust_concurrency::start_tasks --format dot -o artifacts/cfg-analysis-main.dot
+	$(CARGO) run --quiet --manifest-path $(ROOT)/Cargo.toml -p cfgtime -- $(ARTIFACT_ELF) --cpu $(CPU) --freq $(FREQ) --view cfg --reachable-from rust_concurrency::start_tasks --format mermaid -o artifacts/cfg-analysis-main.mmd
+	$(CARGO) run --quiet --manifest-path $(ROOT)/Cargo.toml -p cfgtime -- $(ARTIFACT_ELF) --cpu $(CPU) --freq $(FREQ) --view cfg --reachable-from 'Executor>::run' --format json -o artifacts/cfg-analysis-executor.json
+	$(CARGO) run --quiet --manifest-path $(ROOT)/Cargo.toml -p cfgtime -- $(ARTIFACT_ELF) --cpu $(CPU) --freq $(FREQ) --view cfg --reachable-from 'Executor>::run' --format dot -o artifacts/cfg-analysis-executor.dot
+	$(CARGO) run --quiet --manifest-path $(ROOT)/Cargo.toml -p cfgtime -- $(ARTIFACT_ELF) --cpu $(CPU) --freq $(FREQ) --view cfg --reachable-from 'Executor>::run' --format mermaid -o artifacts/cfg-analysis-executor.mmd
+	$(CARGO) run --quiet --manifest-path $(ROOT)/Cargo.toml -p cfgtime -- $(ARTIFACT_ELF) --cpu $(CPU) --freq $(FREQ) --view cfg --reachable-from sensor_task --format json -o artifacts/cfg-analysis-sensor.json
+	$(CARGO) run --quiet --manifest-path $(ROOT)/Cargo.toml -p cfgtime -- $(ARTIFACT_ELF) --cpu $(CPU) --freq $(FREQ) --view cfg --reachable-from sensor_task --format dot -o artifacts/cfg-analysis-sensor.dot
+	$(CARGO) run --quiet --manifest-path $(ROOT)/Cargo.toml -p cfgtime -- $(ARTIFACT_ELF) --cpu $(CPU) --freq $(FREQ) --view cfg --reachable-from sensor_task --format mermaid -o artifacts/cfg-analysis-sensor.mmd
+	$(CARGO) run --quiet --manifest-path $(ROOT)/Cargo.toml -p cfgtime -- $(ARTIFACT_ELF) --view elf --elf-max-insns 128 --format mermaid -o artifacts/elf-layout-analysis.mmd
+	@if command -v $(DOT) >/dev/null 2>&1; then \
+		$(DOT) -Tsvg artifacts/cfg-analysis-main.dot -o artifacts/cfg-analysis-main.svg; \
+		$(DOT) -Tsvg artifacts/cfg-analysis-executor.dot -o artifacts/cfg-analysis-executor.svg; \
+		$(DOT) -Tsvg artifacts/cfg-analysis-sensor.dot -o artifacts/cfg-analysis-sensor.svg; \
+	fi
 
-$(ELF_ANALYSIS): $(ANALYSIS_BIN) | $(ARTIFACTS)
-	cp $< $@
-
-analysis: $(ELF_ANALYSIS)
-	$(TOOL) $(ELF_ANALYSIS) $(TIMING) --view cfg --format json \
-		--function $(MAIN_ANALYSIS) \
-		--output $(ARTIFACTS)/cfg-analysis-main.json
-	$(TOOL) $(ELF_ANALYSIS) $(TIMING) --view cfg --format dot \
-		--function $(MAIN_ANALYSIS) \
-		--output $(ARTIFACTS)/cfg-analysis-main.dot
-	dot -Tsvg $(ARTIFACTS)/cfg-analysis-main.dot \
-		-o $(ARTIFACTS)/cfg-analysis-main.svg
-	$(TOOL) $(ELF_ANALYSIS) $(TIMING) --view cfg --format mermaid \
-		--function $(MAIN_ANALYSIS) \
-		--output $(ARTIFACTS)/cfg-analysis-main.mmd
-	$(TOOL) $(ELF_ANALYSIS) $(TIMING) --view cfg --format json \
-		--function '$(EXECUTOR_ANALYSIS)' \
-		--output $(ARTIFACTS)/cfg-analysis-executor.json
-	$(TOOL) $(ELF_ANALYSIS) $(TIMING) --view cfg --format dot \
-		--function '$(EXECUTOR_ANALYSIS)' \
-		--output $(ARTIFACTS)/cfg-analysis-executor.dot
-	dot -Tsvg $(ARTIFACTS)/cfg-analysis-executor.dot \
-		-o $(ARTIFACTS)/cfg-analysis-executor.svg
-	$(TOOL) $(ELF_ANALYSIS) $(TIMING) --view cfg --format mermaid \
-		--function '$(EXECUTOR_ANALYSIS)' \
-		--output $(ARTIFACTS)/cfg-analysis-executor.mmd
-	$(TOOL) $(ELF_ANALYSIS) $(TIMING) --view cfg --format json \
-		--function '$(TASK_ANALYSIS)' \
-		--output $(ARTIFACTS)/cfg-analysis-sensor.json
-	$(TOOL) $(ELF_ANALYSIS) $(TIMING) --view cfg --format dot \
-		--function '$(TASK_ANALYSIS)' \
-		--output $(ARTIFACTS)/cfg-analysis-sensor.dot
-	dot -Tsvg $(ARTIFACTS)/cfg-analysis-sensor.dot \
-		-o $(ARTIFACTS)/cfg-analysis-sensor.svg
-	$(TOOL) $(ELF_ANALYSIS) $(TIMING) --view cfg --format mermaid \
-		--function '$(TASK_ANALYSIS)' \
-		--output $(ARTIFACTS)/cfg-analysis-sensor.mmd
-	$(TOOL) $(ELF_ANALYSIS) --view elf --elf-max-insns 128 \
-		--output $(ARTIFACTS)/elf-layout-analysis.mmd
+check: $(ARTIFACT_ELF)
+	$(CARGO) run --quiet --manifest-path $(ROOT)/Cargo.toml -p cfgtime -- $(ARTIFACT_ELF) --cpu $(CPU) --freq $(FREQ) --format text
 
 clean:
-	rm -rf $(ARTIFACTS) target
+	rm -rf target

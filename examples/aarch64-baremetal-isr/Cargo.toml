@@ -1,0 +1,19 @@
+[package]
+name = "aarch64-baremetal-isr"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "aarch64-baremetal-isr"
+path = "main.rs"
+
+[profile.analysis]
+inherits = "release"
+opt-level = 1
+debug = true
+lto = "thin"
+strip = "none"
+panic = "abort"
+
+[workspace]

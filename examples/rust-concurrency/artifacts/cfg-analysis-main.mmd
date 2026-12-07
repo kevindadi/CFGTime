@@ -1,172 +1,252 @@
 flowchart LR
-  subgraph cfg0["rust_concurrency::start_tasks\n0x80005ea"]
+  subgraph cfg0["_start\n0x20000000"]
     direction LR
-    b0_134219242["bb 0x80005ea<br/>6 insn<br/>push (r4, r5, r7, lr)<br/>add r7, sp, #8<br/>mov r4, r0<br/>movw r5, #0<br/>movt r5, #0x2000<br/>movw r0, #0x101"]
-    b0_134219260["bb 0x80005fc<br/>3 insn<br/>ldrex r1, (r5)<br/>cmp r1, #0<br/>bne.w #0x8000790"]
-    b0_134219270["bb 0x8000606<br/>3 insn<br/>strex r1, r0, (r5)<br/>cmp r1, #0<br/>bne #0x80005fc"]
-    b0_134219278["bb 0x800060e<br/>4 insn<br/>movw r0, #0x85d<br/>movt r0, #0x800<br/>str r0, (r5, #0xc)<br/>bl #0x8000472<br/>1 call(s)"]
-    b0_134219292["bb 0x800061c<br/>2 insn<br/>str r4, (r5, #8)<br/>ldr r0, (r4)"]
-    b0_134219296["bb 0x8000620<br/>4 insn<br/>str r0, (r5, #4)<br/>ldrex r1, (r4)<br/>cmp r1, r0<br/>bne #0x8000694"]
-    b0_134219306["bb 0x800062a<br/>3 insn<br/>dmb sy<br/>strex r0, r5, (r4)<br/>cbnz r0, #0x8000698"]
-    b0_134219316["bb 0x8000634<br/>1 insn<br/>movs r0, #1"]
-    b0_134219318["bb 0x8000636<br/>2 insn<br/>dmb sy<br/>cbnz r0, #0x80006b4"]
-    b0_134219324["bb 0x800063c<br/>4 insn<br/>str r1, (r5, #4)<br/>ldrex r0, (r4)<br/>cmp r0, r1<br/>bne #0x800069c"]
-    b0_134219334["bb 0x8000646<br/>3 insn<br/>dmb sy<br/>strex r1, r5, (r4)<br/>cbnz r1, #0x80006a0"]
-    b0_134219344["bb 0x8000650<br/>1 insn<br/>movs r1, #1"]
-    b0_134219346["bb 0x8000652<br/>2 insn<br/>dmb sy<br/>cbnz r1, #0x80006b6"]
-    b0_134219352["bb 0x8000658<br/>4 insn<br/>str r0, (r5, #4)<br/>ldrex r1, (r4)<br/>cmp r1, r0<br/>bne #0x80006a4"]
-    b0_134219362["bb 0x8000662<br/>3 insn<br/>dmb sy<br/>strex r0, r5, (r4)<br/>cbnz r0, #0x80006a8"]
-    b0_134219372["bb 0x800066c<br/>1 insn<br/>movs r0, #1"]
-    b0_134219374["bb 0x800066e<br/>2 insn<br/>dmb sy<br/>cbnz r0, #0x80006bc"]
-    b0_134219380["bb 0x8000674<br/>4 insn<br/>str r1, (r5, #4)<br/>ldrex r0, (r4)<br/>cmp r0, r1<br/>bne #0x80006ac"]
-    b0_134219390["bb 0x800067e<br/>3 insn<br/>dmb sy<br/>strex r1, r5, (r4)<br/>cbnz r1, #0x80006b0"]
-    b0_134219400["bb 0x8000688<br/>1 insn<br/>movs r1, #1"]
-    b0_134219402["bb 0x800068a<br/>3 insn<br/>dmb sy<br/>cmp r1, #0<br/>beq #0x8000620"]
-    b0_134219410["bb 0x8000692<br/>1 insn<br/>b #0x80006b6"]
-    b0_134219412["bb 0x8000694<br/>1 insn<br/>clrex"]
-    b0_134219416["bb 0x8000698<br/>2 insn<br/>movs r0, #0<br/>b #0x8000636"]
-    b0_134219420["bb 0x800069c<br/>1 insn<br/>clrex"]
-    b0_134219424["bb 0x80006a0<br/>2 insn<br/>movs r1, #0<br/>b #0x8000652"]
-    b0_134219428["bb 0x80006a4<br/>1 insn<br/>clrex"]
-    b0_134219432["bb 0x80006a8<br/>2 insn<br/>movs r0, #0<br/>b #0x800066e"]
-    b0_134219436["bb 0x80006ac<br/>1 insn<br/>clrex"]
-    b0_134219440["bb 0x80006b0<br/>2 insn<br/>movs r1, #0<br/>b #0x800068a"]
-    b0_134219444["bb 0x80006b4<br/>1 insn<br/>mov r0, r1"]
-    b0_134219446["bb 0x80006b6<br/>1 insn<br/>cbnz r0, #0x80006c2"]
-    b0_134219448["bb 0x80006b8<br/>2 insn<br/>sev<br/>b #0x80006c2"]
-    b0_134219452["bb 0x80006bc<br/>3 insn<br/>mov r0, r1<br/>cmp r0, #0<br/>beq #0x80006b8"]
-    b0_134219458["bb 0x80006c2<br/>3 insn<br/>movw r5, #0x18<br/>movt r5, #0x2000<br/>movw r0, #0x101"]
-    b0_134219470["bb 0x80006ce<br/>3 insn<br/>ldrex r1, (r5)<br/>cmp r1, #0<br/>bne #0x8000796"]
-    b0_134219478["bb 0x80006d6<br/>3 insn<br/>strex r1, r0, (r5)<br/>cmp r1, #0<br/>bne #0x80006ce"]
-    b0_134219486["bb 0x80006de<br/>4 insn<br/>movw r0, #0x89b<br/>movt r0, #0x800<br/>str r0, (r5, #0xc)<br/>bl #0x800048e<br/>1 call(s)"]
-    b0_134219500["bb 0x80006ec<br/>2 insn<br/>str r4, (r5, #8)<br/>ldr r0, (r4)"]
-    b0_134219504["bb 0x80006f0<br/>4 insn<br/>str r0, (r5, #4)<br/>ldrex r1, (r4)<br/>cmp r1, r0<br/>bne #0x8000764"]
-    b0_134219514["bb 0x80006fa<br/>3 insn<br/>dmb sy<br/>strex r0, r5, (r4)<br/>cbnz r0, #0x8000768"]
-    b0_134219524["bb 0x8000704<br/>1 insn<br/>movs r0, #1"]
-    b0_134219526["bb 0x8000706<br/>2 insn<br/>dmb sy<br/>cbnz r0, #0x8000784"]
-    b0_134219532["bb 0x800070c<br/>4 insn<br/>str r1, (r5, #4)<br/>ldrex r0, (r4)<br/>cmp r0, r1<br/>bne #0x800076c"]
-    b0_134219542["bb 0x8000716<br/>3 insn<br/>dmb sy<br/>strex r1, r5, (r4)<br/>cbnz r1, #0x8000770"]
-    b0_134219552["bb 0x8000720<br/>1 insn<br/>movs r1, #1"]
-    b0_134219554["bb 0x8000722<br/>2 insn<br/>dmb sy<br/>cbnz r1, #0x8000786"]
-    b0_134219560["bb 0x8000728<br/>4 insn<br/>str r0, (r5, #4)<br/>ldrex r1, (r4)<br/>cmp r1, r0<br/>bne #0x8000774"]
-    b0_134219570["bb 0x8000732<br/>3 insn<br/>dmb sy<br/>strex r0, r5, (r4)<br/>cbnz r0, #0x8000778"]
-    b0_134219580["bb 0x800073c<br/>1 insn<br/>movs r0, #1"]
-    b0_134219582["bb 0x800073e<br/>2 insn<br/>dmb sy<br/>cbnz r0, #0x8000784"]
-    b0_134219588["bb 0x8000744<br/>4 insn<br/>str r1, (r5, #4)<br/>ldrex r0, (r4)<br/>cmp r0, r1<br/>bne #0x800077c"]
-    b0_134219598["bb 0x800074e<br/>3 insn<br/>dmb sy<br/>strex r1, r5, (r4)<br/>cbnz r1, #0x8000780"]
-    b0_134219608["bb 0x8000758<br/>1 insn<br/>movs r1, #1"]
-    b0_134219610["bb 0x800075a<br/>3 insn<br/>dmb sy<br/>cmp r1, #0<br/>beq #0x80006f0"]
-    b0_134219618["bb 0x8000762<br/>1 insn<br/>b #0x8000786"]
-    b0_134219620["bb 0x8000764<br/>1 insn<br/>clrex"]
-    b0_134219624["bb 0x8000768<br/>2 insn<br/>movs r0, #0<br/>b #0x8000706"]
-    b0_134219628["bb 0x800076c<br/>1 insn<br/>clrex"]
-    b0_134219632["bb 0x8000770<br/>2 insn<br/>movs r1, #0<br/>b #0x8000722"]
-    b0_134219636["bb 0x8000774<br/>1 insn<br/>clrex"]
-    b0_134219640["bb 0x8000778<br/>2 insn<br/>movs r0, #0<br/>b #0x800073e"]
-    b0_134219644["bb 0x800077c<br/>1 insn<br/>clrex"]
-    b0_134219648["bb 0x8000780<br/>2 insn<br/>movs r1, #0<br/>b #0x800075a"]
-    b0_134219652["bb 0x8000784<br/>1 insn<br/>mov r0, r1"]
-    b0_134219654["bb 0x8000786<br/>3 insn<br/>cmp r0, #0<br/>it ne<br/>pop (r4, r5, r7, pc)"]
-    b0_134219664["bb 0x8000790<br/>2 insn<br/>clrex<br/>b #0x80006c2"]
-    b0_134219670["bb 0x8000796<br/>2 insn<br/>clrex<br/>pop (r4, r5, r7, pc)"]
-    b0_134219242 -->|fallthrough| b0_134219260
-    b0_134219260 -->|fallthrough| b0_134219270
-    b0_134219260 -->|branch| b0_134219664
-    b0_134219270 -->|branch| b0_134219260
-    b0_134219270 -->|fallthrough| b0_134219278
-    b0_134219278 -->|return| b0_134219292
-    b0_134219292 -->|fallthrough| b0_134219296
-    b0_134219296 -->|fallthrough| b0_134219306
-    b0_134219296 -->|branch| b0_134219412
-    b0_134219306 -->|fallthrough| b0_134219316
-    b0_134219306 -->|branch| b0_134219416
-    b0_134219316 -->|fallthrough| b0_134219318
-    b0_134219318 -->|fallthrough| b0_134219324
-    b0_134219318 -->|branch| b0_134219444
-    b0_134219324 -->|fallthrough| b0_134219334
-    b0_134219324 -->|branch| b0_134219420
-    b0_134219334 -->|fallthrough| b0_134219344
-    b0_134219334 -->|branch| b0_134219424
-    b0_134219344 -->|fallthrough| b0_134219346
-    b0_134219346 -->|fallthrough| b0_134219352
-    b0_134219346 -->|branch| b0_134219446
-    b0_134219352 -->|fallthrough| b0_134219362
-    b0_134219352 -->|branch| b0_134219428
-    b0_134219362 -->|fallthrough| b0_134219372
-    b0_134219362 -->|branch| b0_134219432
-    b0_134219372 -->|fallthrough| b0_134219374
-    b0_134219374 -->|fallthrough| b0_134219380
-    b0_134219374 -->|branch| b0_134219452
-    b0_134219380 -->|fallthrough| b0_134219390
-    b0_134219380 -->|branch| b0_134219436
-    b0_134219390 -->|fallthrough| b0_134219400
-    b0_134219390 -->|branch| b0_134219440
-    b0_134219400 -->|fallthrough| b0_134219402
-    b0_134219402 -->|branch| b0_134219296
-    b0_134219402 -->|fallthrough| b0_134219410
-    b0_134219410 ==>|jump| b0_134219446
-    b0_134219412 -->|fallthrough| b0_134219416
-    b0_134219416 ==>|jump| b0_134219318
-    b0_134219420 -->|fallthrough| b0_134219424
-    b0_134219424 ==>|jump| b0_134219346
-    b0_134219428 -->|fallthrough| b0_134219432
-    b0_134219432 ==>|jump| b0_134219374
-    b0_134219436 -->|fallthrough| b0_134219440
-    b0_134219440 ==>|jump| b0_134219402
-    b0_134219444 -->|fallthrough| b0_134219446
-    b0_134219446 -->|fallthrough| b0_134219448
-    b0_134219446 -->|branch| b0_134219458
-    b0_134219448 ==>|jump| b0_134219458
-    b0_134219452 -->|branch| b0_134219448
-    b0_134219452 -->|fallthrough| b0_134219458
-    b0_134219458 -->|fallthrough| b0_134219470
-    b0_134219470 -->|fallthrough| b0_134219478
-    b0_134219470 -->|branch| b0_134219670
-    b0_134219478 -->|branch| b0_134219470
-    b0_134219478 -->|fallthrough| b0_134219486
-    b0_134219486 -->|return| b0_134219500
-    b0_134219500 -->|fallthrough| b0_134219504
-    b0_134219504 -->|fallthrough| b0_134219514
-    b0_134219504 -->|branch| b0_134219620
-    b0_134219514 -->|fallthrough| b0_134219524
-    b0_134219514 -->|branch| b0_134219624
-    b0_134219524 -->|fallthrough| b0_134219526
-    b0_134219526 -->|fallthrough| b0_134219532
-    b0_134219526 -->|branch| b0_134219652
-    b0_134219532 -->|fallthrough| b0_134219542
-    b0_134219532 -->|branch| b0_134219628
-    b0_134219542 -->|fallthrough| b0_134219552
-    b0_134219542 -->|branch| b0_134219632
-    b0_134219552 -->|fallthrough| b0_134219554
-    b0_134219554 -->|fallthrough| b0_134219560
-    b0_134219554 -->|branch| b0_134219654
-    b0_134219560 -->|fallthrough| b0_134219570
-    b0_134219560 -->|branch| b0_134219636
-    b0_134219570 -->|fallthrough| b0_134219580
-    b0_134219570 -->|branch| b0_134219640
-    b0_134219580 -->|fallthrough| b0_134219582
-    b0_134219582 -->|fallthrough| b0_134219588
-    b0_134219582 -->|branch| b0_134219652
-    b0_134219588 -->|fallthrough| b0_134219598
-    b0_134219588 -->|branch| b0_134219644
-    b0_134219598 -->|fallthrough| b0_134219608
-    b0_134219598 -->|branch| b0_134219648
-    b0_134219608 -->|fallthrough| b0_134219610
-    b0_134219610 -->|branch| b0_134219504
-    b0_134219610 -->|fallthrough| b0_134219618
-    b0_134219618 ==>|jump| b0_134219654
-    b0_134219620 -->|fallthrough| b0_134219624
-    b0_134219624 ==>|jump| b0_134219526
-    b0_134219628 -->|fallthrough| b0_134219632
-    b0_134219632 ==>|jump| b0_134219554
-    b0_134219636 -->|fallthrough| b0_134219640
-    b0_134219640 ==>|jump| b0_134219582
-    b0_134219644 -->|fallthrough| b0_134219648
-    b0_134219648 ==>|jump| b0_134219610
-    b0_134219652 -->|fallthrough| b0_134219654
-    b0_134219664 ==>|jump| b0_134219458
+    b0_536870912["bb 0x20000000<br/>7 insn<br/>auipc sp, 0x60020<br/>mv sp, sp<br/>auipc t0, 0<br/>addi t0, t0, 0x1c<br/>csrw mtvec, t0<br/>auipc ra, 0<br/>jalr ra, ra, 0x39e<br/>1 call(s)<br/>noreturn"]
   end
-  call0["<embassy_executor::raw::util::UninitCell<rust...<br/>0x8000472"]
-  b0_134219278 -.->|call| call0
-  call1["<embassy_executor::raw::util::UninitCell<rust...<br/>0x800048e"]
-  b0_134219486 -.->|call| call1
+  subgraph cfg1["core::panicking::panic_fmt\n0x2000002c"]
+    direction LR
+    b1_536870956["bb 0x2000002c<br/>14 insn<br/>c.addi sp, -0x20<br/>c.swsp ra, 0x1c(sp)<br/>c.swsp s0, 0x18(sp)<br/>c.addi4spn s0, sp, 0x20<br/>c.swsp a1, 8(sp)<br/>c.swsp a0, 4(sp)<br/>c.addi4spn a0, sp, 4<br/>c.li a1, 1<br/>... +6 insn<br/>1 call(s)<br/>noreturn"]
+  end
+  subgraph cfg2["core::panicking::panic_const::panic_const_async_fn_resumed\n0x2000004e"]
+    direction LR
+    b2_536870990["bb 0x2000004e<br/>10 insn<br/>c.addi sp, -0x10<br/>c.swsp ra, 0xc(sp)<br/>c.swsp s0, 8(sp)<br/>c.addi4spn s0, sp, 0x10<br/>c.mv a2, a0<br/>lui a0, 0x20000<br/>addi a0, a0, 0x3cc<br/>addi a1, zero, 0x47<br/>... +2 insn<br/>1 call(s)<br/>noreturn"]
+  end
+  subgraph cfg3["<embassy_executor::raw::util::UninitCell<rust_concurrency::__...\n0x2000006c"]
+    direction LR
+    b3_536871020["bb 0x2000006c<br/>5 insn<br/>lui a1, 0x80000<br/>addi a1, a1, 8<br/>c.sw a0, 0x50(a1)<br/>sb zero, 0x54(a1)<br/>c.jr ra"]
+  end
+  subgraph cfg4["<embassy_executor::raw::util::UninitCell<rust_concurrency::__...\n0x2000007c"]
+    direction LR
+    b4_536871036["bb 0x2000007c<br/>6 insn<br/>lui a0, 0x80000<br/>addi a0, a0, 8<br/>c.li a1, 7<br/>c.sw a1, 0x20(a0)<br/>sw zero, 0x24(a0)<br/>c.jr ra"]
+  end
+  subgraph cfg5["<embassy_executor::raw::util::UninitCell<rust_concurrency::__...\n0x2000008e"]
+    direction LR
+    b5_536871054["bb 0x2000008e<br/>6 insn<br/>lui a0, 0x80000<br/>addi a0, a0, 8<br/>c.li a1, 4<br/>c.sw a1, 0x38(a0)<br/>sw zero, 0x3c(a0)<br/>c.jr ra"]
+  end
+  subgraph cfg6["<embassy_executor::platform::thread::Executor>::run::<rust_co...\n0x200000a0"]
+    direction LR
+    b6_536871072["bb 0x200000a0<br/>10 insn<br/>c.addi sp, -0x20<br/>c.swsp ra, 0x1c(sp)<br/>c.swsp s0, 0x18(sp)<br/>c.swsp s1, 0x14(sp)<br/>c.swsp s2, 0x10(sp)<br/>c.swsp s3, 0xc(sp)<br/>lui s0, 0x80000<br/>addi s0, s0, 8<br/>... +2 insn"]
+    b6_536871098["bb 0x200000ba<br/>2 insn<br/>lr.w.aq a1, (s1)<br/>c.bnez a1, 0x46"]
+    b6_536871104["bb 0x200000c0<br/>2 insn<br/>sc.w.rl a2, a0, (s1)<br/>c.bnez a2, -0xa"]
+    b6_536871110["bb 0x200000c6<br/>6 insn<br/>lui a0, 0x20000<br/>addi a0, a0, 0x2dc<br/>c.sw a0, 0x4c(s0)<br/>c.mv a0, s0<br/>auipc ra, 0<br/>jalr ra, ra, -0x66<br/>1 call(s)"]
+    b6_536871130["bb 0x200000da<br/>2 insn<br/>c.sw s0, 0x48(s0)<br/>c.lw a0, 0(s0)"]
+    b6_536871134["bb 0x200000de<br/>2 insn<br/>c.mv a1, a0<br/>c.sw a0, 0x44(s0)"]
+    b6_536871138["bb 0x200000e2<br/>2 insn<br/>lr.w.aq a0, (s0)<br/>bne a0, a1, -8"]
+    b6_536871146["bb 0x200000ea<br/>2 insn<br/>sc.w.rl a2, s1, (s0)<br/>c.bnez a2, -0xc"]
+    b6_536871152["bb 0x200000f0<br/>1 insn<br/>c.bnez a0, 0x14"]
+    b6_536871154["bb 0x200000f2<br/>5 insn<br/>fence rw, w<br/>lui a0, 0x80000<br/>c.li a1, 1<br/>sb a1, 0(a0)<br/>fence rw, rw"]
+    b6_536871172["bb 0x20000104<br/>3 insn<br/>lui s1, 0x80000<br/>c.li s2, -3<br/>c.j 0xe"]
+    b6_536871180["bb 0x2000010c<br/>3 insn<br/>wfi<br/>auipc ra, 0<br/>jalr ra, ra, 0x29c<br/>1 call(s)"]
+    b6_536871192["bb 0x20000118<br/>2 insn<br/>amoswap.w.aqrl a0, zero, (s0)<br/>c.beqz a0, 0xe"]
+    b6_536871198["bb 0x2000011e<br/>3 insn<br/>lw s3, 4(a0)<br/>sw zero, 4(a0)<br/>c.bnez a0, 8"]
+    b6_536871208["bb 0x20000128<br/>1 insn<br/>c.j 0x14"]
+    b6_536871210["bb 0x2000012a<br/>2 insn<br/>c.li s3, 0<br/>c.beqz a0, 0x10"]
+    b6_536871214["bb 0x2000012e<br/>3 insn<br/>amoand.w.aqrl zero, s2, (a0)<br/>c.lw a1, 0xc(a0)<br/>c.jalr a1<br/>1 call(s)"]
+    b6_536871222["bb 0x20000136<br/>2 insn<br/>c.mv a0, s3<br/>c.bnez a0, -0x1a"]
+    b6_536871226["bb 0x2000013a<br/>1 insn<br/>c.j -0x10"]
+    b6_536871228["bb 0x2000013c<br/>1 insn<br/>beqz s3, 0x10"]
+    b6_536871232["bb 0x20000140<br/>4 insn<br/>lw a0, 4(s3)<br/>sw zero, 4(s3)<br/>c.mv s3, a0<br/>c.bnez a0, -0xa"]
+    b6_536871244["bb 0x2000014c<br/>2 insn<br/>auipc ra, 0<br/>jalr ra, ra, 0x25a<br/>1 call(s)"]
+    b6_536871252["bb 0x20000154<br/>4 insn<br/>fence rw, rw<br/>lb a0, 0(s1)<br/>fence r, rw<br/>c.beqz a0, -0x54"]
+    b6_536871266["bb 0x20000162<br/>5 insn<br/>fence rw, w<br/>sb zero, 0(s1)<br/>fence rw, rw<br/>auipc ra, 0<br/>jalr ra, ra, 0x23e<br/>1 call(s)"]
+    b6_536871286["bb 0x20000176<br/>1 insn<br/>c.j -0x5e"]
+    b6_536871072 -->|fallthrough| b6_536871098
+    b6_536871098 -->|fallthrough| b6_536871104
+    b6_536871098 -->|branch| b6_536871172
+    b6_536871104 -->|branch| b6_536871098
+    b6_536871104 -->|fallthrough| b6_536871110
+    b6_536871110 -->|return| b6_536871130
+    b6_536871130 -->|fallthrough| b6_536871134
+    b6_536871134 -->|fallthrough| b6_536871138
+    b6_536871138 -->|branch| b6_536871134
+    b6_536871138 -->|fallthrough| b6_536871146
+    b6_536871146 -->|branch| b6_536871138
+    b6_536871146 -->|fallthrough| b6_536871152
+    b6_536871152 -->|fallthrough| b6_536871154
+    b6_536871152 -->|branch| b6_536871172
+    b6_536871154 -->|fallthrough| b6_536871172
+    b6_536871172 ==>|jump| b6_536871192
+    b6_536871180 -->|return| b6_536871192
+    b6_536871192 -->|fallthrough| b6_536871198
+    b6_536871192 -->|branch| b6_536871210
+    b6_536871198 -->|fallthrough| b6_536871208
+    b6_536871198 -->|branch| b6_536871214
+    b6_536871208 ==>|jump| b6_536871228
+    b6_536871210 -->|fallthrough| b6_536871214
+    b6_536871210 -->|branch| b6_536871228
+    b6_536871214 -->|return| b6_536871222
+    b6_536871222 -->|branch| b6_536871198
+    b6_536871222 -->|fallthrough| b6_536871226
+    b6_536871226 ==>|jump| b6_536871210
+    b6_536871228 -->|fallthrough| b6_536871232
+    b6_536871228 -->|branch| b6_536871244
+    b6_536871232 -->|branch| b6_536871232
+    b6_536871232 -->|fallthrough| b6_536871244
+    b6_536871244 -->|return| b6_536871252
+    b6_536871252 -->|branch| b6_536871180
+    b6_536871252 -->|fallthrough| b6_536871266
+    b6_536871266 -->|return| b6_536871286
+    b6_536871286 ==>|jump| b6_536871192
+  end
+  subgraph cfg7["rust_concurrency::start_tasks\n0x2000017e"]
+    direction LR
+    b7_536871294["bb 0x2000017e<br/>10 insn<br/>c.addi sp, -0x20<br/>c.swsp ra, 0x1c(sp)<br/>c.swsp s0, 0x18(sp)<br/>c.swsp s1, 0x14(sp)<br/>c.swsp s2, 0x10(sp)<br/>c.swsp s3, 0xc(sp)<br/>lui s1, 0x80000<br/>addi s1, s1, 8<br/>... +2 insn"]
+    b7_536871320["bb 0x20000198<br/>2 insn<br/>lr.w.aq a1, (s3)<br/>c.bnez a1, 8"]
+    b7_536871326["bb 0x2000019e<br/>2 insn<br/>sc.w.rl a2, s2, (s3)<br/>c.bnez a2, -0xa"]
+    b7_536871332["bb 0x200001a4<br/>2 insn<br/>c.mv s0, a0<br/>c.bnez a1, 0x3e"]
+    b7_536871336["bb 0x200001a8<br/>5 insn<br/>lui a0, 0x20000<br/>addi a0, a0, 0x324<br/>c.sw a0, 0x1c(s1)<br/>auipc ra, 0<br/>jalr ra, ra, -0x136<br/>1 call(s)"]
+    b7_536871354["bb 0x200001ba<br/>2 insn<br/>c.sw s0, 0x18(s1)<br/>c.lw a0, 0(s0)"]
+    b7_536871358["bb 0x200001be<br/>2 insn<br/>c.mv a1, a0<br/>c.sw a0, 0x14(s1)"]
+    b7_536871362["bb 0x200001c2<br/>2 insn<br/>lr.w.aq a0, (s0)<br/>bne a0, a1, -8"]
+    b7_536871370["bb 0x200001ca<br/>2 insn<br/>sc.w.rl a2, s3, (s0)<br/>c.bnez a2, -0xc"]
+    b7_536871376["bb 0x200001d0<br/>1 insn<br/>c.bnez a0, 0x14"]
+    b7_536871378["bb 0x200001d2<br/>5 insn<br/>fence rw, w<br/>lui a0, 0x80000<br/>c.li a1, 1<br/>sb a1, 0(a0)<br/>fence rw, rw"]
+    b7_536871396["bb 0x200001e4<br/>1 insn<br/>addi s3, s1, 0x28"]
+    b7_536871400["bb 0x200001e8<br/>2 insn<br/>lr.w.aq a0, (s3)<br/>c.bnez a0, 0x44"]
+    b7_536871406["bb 0x200001ee<br/>2 insn<br/>sc.w.rl a1, s2, (s3)<br/>c.bnez a1, -0xa"]
+    b7_536871412["bb 0x200001f4<br/>5 insn<br/>lui a0, 0x20000<br/>addi a0, a0, 0x374<br/>c.sw a0, 0x34(s1)<br/>auipc ra, 0<br/>jalr ra, ra, -0x170<br/>1 call(s)"]
+    b7_536871430["bb 0x20000206<br/>2 insn<br/>c.sw s0, 0x30(s1)<br/>c.lw a0, 0(s0)"]
+    b7_536871434["bb 0x2000020a<br/>2 insn<br/>c.mv a1, a0<br/>c.sw a0, 0x2c(s1)"]
+    b7_536871438["bb 0x2000020e<br/>2 insn<br/>lr.w.aq a0, (s0)<br/>bne a0, a1, -8"]
+    b7_536871446["bb 0x20000216<br/>2 insn<br/>sc.w.rl a2, s3, (s0)<br/>c.bnez a2, -0xc"]
+    b7_536871452["bb 0x2000021c<br/>1 insn<br/>c.bnez a0, 0x14"]
+    b7_536871454["bb 0x2000021e<br/>5 insn<br/>fence rw, w<br/>lui a0, 0x80000<br/>c.li a1, 1<br/>sb a1, 0(a0)<br/>fence rw, rw"]
+    b7_536871472["bb 0x20000230<br/>7 insn<br/>c.lwsp ra, 0x1c(sp)<br/>c.lwsp s0, 0x18(sp)<br/>c.lwsp s1, 0x14(sp)<br/>c.lwsp s2, 0x10(sp)<br/>c.lwsp s3, 0xc(sp)<br/>c.addi16sp sp, 0x20<br/>c.jr ra"]
+    b7_536871294 -->|fallthrough| b7_536871320
+    b7_536871320 -->|fallthrough| b7_536871326
+    b7_536871320 -->|branch| b7_536871332
+    b7_536871326 -->|branch| b7_536871320
+    b7_536871326 -->|fallthrough| b7_536871332
+    b7_536871332 -->|fallthrough| b7_536871336
+    b7_536871332 -->|branch| b7_536871396
+    b7_536871336 -->|return| b7_536871354
+    b7_536871354 -->|fallthrough| b7_536871358
+    b7_536871358 -->|fallthrough| b7_536871362
+    b7_536871362 -->|branch| b7_536871358
+    b7_536871362 -->|fallthrough| b7_536871370
+    b7_536871370 -->|branch| b7_536871362
+    b7_536871370 -->|fallthrough| b7_536871376
+    b7_536871376 -->|fallthrough| b7_536871378
+    b7_536871376 -->|branch| b7_536871396
+    b7_536871378 -->|fallthrough| b7_536871396
+    b7_536871396 -->|fallthrough| b7_536871400
+    b7_536871400 -->|fallthrough| b7_536871406
+    b7_536871400 -->|branch| b7_536871472
+    b7_536871406 -->|branch| b7_536871400
+    b7_536871406 -->|fallthrough| b7_536871412
+    b7_536871412 -->|return| b7_536871430
+    b7_536871430 -->|fallthrough| b7_536871434
+    b7_536871434 -->|fallthrough| b7_536871438
+    b7_536871438 -->|branch| b7_536871434
+    b7_536871438 -->|fallthrough| b7_536871446
+    b7_536871446 -->|branch| b7_536871438
+    b7_536871446 -->|fallthrough| b7_536871452
+    b7_536871452 -->|fallthrough| b7_536871454
+    b7_536871452 -->|branch| b7_536871472
+    b7_536871454 -->|fallthrough| b7_536871472
+  end
+  subgraph cfg8["rust_concurrency::sensor_sample\n0x2000023e"]
+    direction LR
+    b8_536871486["bb 0x2000023e<br/>10 insn<br/>c.lui a1, 0x14<br/>addi a1, a1, 0x641<br/>mul a0, a0, a1<br/>c.lui a1, 4<br/>addi a1, a1, -0x18e<br/>c.lui a2, 5<br/>c.add a0, a1<br/>addi a1, a2, 0x5aa<br/>... +2 insn"]
+  end
+  subgraph cfg9["rust_concurrency::process\n0x2000025a"]
+    direction LR
+    b9_536871514["bb 0x2000025a<br/>6 insn<br/>c.addi sp, -0x10<br/>c.swsp ra, 0xc(sp)<br/>c.swsp s0, 8(sp)<br/>c.mv s0, a0<br/>auipc ra, 0<br/>jalr ra, ra, 0x144<br/>1 call(s)"]
+    b9_536871530["bb 0x2000026a<br/>2 insn<br/>andi a0, s0, 1<br/>c.beqz a0, 0xa"]
+    b9_536871536["bb 0x20000270<br/>3 insn<br/>slli a0, s0, 1<br/>c.add s0, a0<br/>c.j 4"]
+    b9_536871544["bb 0x20000278<br/>1 insn<br/>c.addi s0, 0xb"]
+    b9_536871546["bb 0x2000027a<br/>10 insn<br/>lui a0, 0x80000<br/>lw a1, 4(a0)<br/>c.srli a1, 1<br/>c.xor a1, s0<br/>sw a1, 4(a0)<br/>c.lwsp ra, 0xc(sp)<br/>c.lwsp s0, 8(sp)<br/>c.addi sp, 0x10<br/>... +2 insn<br/>1 call(s)"]
+    b9_536871514 -->|return| b9_536871530
+    b9_536871530 -->|fallthrough| b9_536871536
+    b9_536871530 -->|branch| b9_536871544
+    b9_536871536 ==>|jump| b9_536871546
+    b9_536871544 -->|fallthrough| b9_536871546
+  end
+  subgraph cfg10["<static_cell::StaticCell<embassy_executor::platform::thread::...\n0x20000298"]
+    direction LR
+    b10_536871576["bb 0x20000298<br/>7 insn<br/>lui a1, 0x80000<br/>addi a1, a1, 8<br/>c.addi a1, 8<br/>c.li a2, 1<br/>amoor.w.aq a1, a2, (a1)<br/>andi a1, a1, 0xff<br/>c.bnez a1, 0x14"]
+    b10_536871598["bb 0x200002ae<br/>6 insn<br/>c.lw a1, 0(a0)<br/>c.lw a0, 4(a0)<br/>lui a2, 0x80000<br/>sw a0, 0xc(a2)<br/>sw a1, 8(a2)<br/>c.jr ra"]
+    b10_536871616["bb 0x200002c0<br/>7 insn<br/>lui a0, 0x20000<br/>addi a0, a0, 0x488<br/>lui a2, 0x20000<br/>addi a2, a2, 0x4c4<br/>addi a1, zero, 0x79<br/>auipc ra, 0<br/>jalr ra, ra, -0x2a8<br/>1 call(s)<br/>noreturn"]
+    b10_536871576 -->|fallthrough| b10_536871598
+    b10_536871576 -->|branch| b10_536871616
+  end
+  subgraph cfg11["<embassy_executor::raw::TaskStorage<rust_concurrency::__app_m...\n0x200002dc"]
+    direction LR
+    b11_536871644["bb 0x200002dc<br/>7 insn<br/>c.addi sp, -0x10<br/>c.swsp ra, 0xc(sp)<br/>c.swsp s0, 8(sp)<br/>c.mv s0, a0<br/>lbu a0, 0x14(a0)<br/>c.andi a0, 1<br/>c.bnez a0, 0x2a"]
+    b11_536871660["bb 0x200002ec<br/>3 insn<br/>c.lw a0, 0x10(s0)<br/>auipc ra, 0<br/>jalr ra, ra, -0x170<br/>1 call(s)"]
+    b11_536871670["bb 0x200002f6<br/>11 insn<br/>lui a0, 0x20000<br/>addi a0, a0, 0x3a4<br/>c.li a1, 1<br/>c.sw a0, 0xc(s0)<br/>sb a1, 0x14(s0)<br/>c.li a0, -2<br/>amoand.w.aqrl zero, a0, (s0)<br/>c.lwsp ra, 0xc(sp)<br/>... +3 insn"]
+    b11_536871700["bb 0x20000314<br/>4 insn<br/>lui a0, 0x20000<br/>addi a0, a0, 0x458<br/>auipc ra, 0<br/>jalr ra, ra, -0x2ce<br/>1 call(s)<br/>noreturn"]
+    b11_536871644 -->|fallthrough| b11_536871660
+    b11_536871644 -->|branch| b11_536871700
+    b11_536871660 -->|return| b11_536871670
+  end
+  subgraph cfg12["<embassy_executor::raw::TaskStorage<rust_concurrency::__senso...\n0x20000324"]
+    direction LR
+    b12_536871716["bb 0x20000324<br/>7 insn<br/>c.addi sp, -0x10<br/>c.swsp ra, 0xc(sp)<br/>c.swsp s0, 8(sp)<br/>c.mv s0, a0<br/>lbu a0, 0x14(a0)<br/>c.andi a0, 1<br/>c.bnez a0, 0x32"]
+    b12_536871732["bb 0x20000334<br/>3 insn<br/>c.lw a0, 0x10(s0)<br/>auipc ra, 0<br/>jalr ra, ra, -0xf8<br/>1 call(s)"]
+    b12_536871742["bb 0x2000033e<br/>2 insn<br/>auipc ra, 0<br/>jalr ra, ra, -0xe4<br/>1 call(s)"]
+    b12_536871750["bb 0x20000346<br/>11 insn<br/>lui a0, 0x20000<br/>addi a0, a0, 0x3a4<br/>c.li a1, 1<br/>c.sw a0, 0xc(s0)<br/>sb a1, 0x14(s0)<br/>c.li a0, -2<br/>amoand.w.aqrl zero, a0, (s0)<br/>c.lwsp ra, 0xc(sp)<br/>... +3 insn"]
+    b12_536871780["bb 0x20000364<br/>4 insn<br/>lui a0, 0x20000<br/>addi a0, a0, 0x468<br/>auipc ra, 0<br/>jalr ra, ra, -0x31e<br/>1 call(s)<br/>noreturn"]
+    b12_536871716 -->|fallthrough| b12_536871732
+    b12_536871716 -->|branch| b12_536871780
+    b12_536871732 -->|return| b12_536871742
+    b12_536871742 -->|return| b12_536871750
+  end
+  subgraph cfg13["<embassy_executor::raw::TaskStorage<rust_concurrency::__monit...\n0x20000374"]
+    direction LR
+    b13_536871796["bb 0x20000374<br/>3 insn<br/>lbu a1, 0x14(a0)<br/>c.andi a1, 1<br/>c.bnez a1, 0x1a"]
+    b13_536871804["bb 0x2000037c<br/>8 insn<br/>lui a1, 0x20000<br/>addi a1, a1, 0x3a4<br/>c.li a2, 1<br/>c.sw a1, 0xc(a0)<br/>sb a2, 0x14(a0)<br/>c.li a1, -2<br/>amoand.w.aqrl zero, a1, (a0)<br/>c.jr ra"]
+    b13_536871828["bb 0x20000394<br/>4 insn<br/>lui a0, 0x20000<br/>addi a0, a0, 0x478<br/>auipc ra, 0<br/>jalr ra, ra, -0x34e<br/>1 call(s)<br/>noreturn"]
+    b13_536871796 -->|fallthrough| b13_536871804
+    b13_536871796 -->|branch| b13_536871828
+  end
+  subgraph cfg14["<rust_concurrency::RiscvCriticalSection as critical_section::...\n0x200003a6"]
+    direction LR
+    b14_536871846["bb 0x200003a6<br/>2 insn<br/>csrci mstatus, 8<br/>c.jr ra"]
+  end
+  subgraph cfg15["<rust_concurrency::RiscvCriticalSection as critical_section::...\n0x200003ac"]
+    direction LR
+    b15_536871852["bb 0x200003ac<br/>2 insn<br/>csrsi mstatus, 8<br/>c.jr ra"]
+  end
+  subgraph cfg16["main\n0x200003b2"]
+    direction LR
+    b16_536871858["bb 0x200003b2<br/>7 insn<br/>c.addi sp, -0x10<br/>c.swsp ra, 0xc(sp)<br/>c.swsp zero, 0(sp)<br/>c.swsp zero, 4(sp)<br/>c.mv a0, sp<br/>auipc ra, 0<br/>jalr ra, ra, -0x124<br/>1 call(s)"]
+    b16_536871876["bb 0x200003c4<br/>2 insn<br/>auipc ra, 0<br/>jalr ra, ra, -0x324<br/>1 call(s)<br/>noreturn"]
+    b16_536871858 -->|return| b16_536871876
+  end
+  call0["main<br/>0x200003b2"]
+  b0_536870912 -.->|noreturn call| call0
+  call1["__rustc::rust_begin_unwind<br/>0x20000178"]
+  b1_536870956 -.->|noreturn call| call1
+  call2["core::panicking::panic_fmt<br/>0x2000002c"]
+  b2_536870990 -.->|noreturn call| call2
+  call3["<embassy_executor::raw::util::UninitCell<rust...<br/>0x2000006c"]
+  b6_536871110 -.->|call| call3
+  call4["<rust_concurrency::RiscvCriticalSection as cr...<br/>0x200003ac"]
+  b6_536871180 -.->|call| call4
+  call5["unresolved call"]
+  b6_536871214 -.->|call?| call5
+  call6["<rust_concurrency::RiscvCriticalSection as cr...<br/>0x200003a6"]
+  b6_536871244 -.->|call| call6
+  b6_536871266 -.->|call| call4
+  call7["<embassy_executor::raw::util::UninitCell<rust...<br/>0x2000007c"]
+  b7_536871336 -.->|call| call7
+  call8["<embassy_executor::raw::util::UninitCell<rust...<br/>0x2000008e"]
+  b7_536871412 -.->|call| call8
+  b9_536871514 -.->|call| call6
+  b9_536871546 -.->|call| call4
+  b10_536871616 -.->|noreturn call| call2
+  call9["rust_concurrency::start_tasks<br/>0x2000017e"]
+  b11_536871660 -.->|call| call9
+  call10["core::panicking::panic_const::panic_const_asy...<br/>0x2000004e"]
+  b11_536871700 -.->|noreturn call| call10
+  call11["rust_concurrency::sensor_sample<br/>0x2000023e"]
+  b12_536871732 -.->|call| call11
+  call12["rust_concurrency::process<br/>0x2000025a"]
+  b12_536871742 -.->|call| call12
+  b12_536871780 -.->|noreturn call| call10
+  b13_536871828 -.->|noreturn call| call10
+  call13["<static_cell::StaticCell<embassy_executor::pl...<br/>0x20000298"]
+  b16_536871858 -.->|call| call13
+  call14["<embassy_executor::platform::thread::Executor...<br/>0x200000a0"]
+  b16_536871876 -.->|noreturn call| call14

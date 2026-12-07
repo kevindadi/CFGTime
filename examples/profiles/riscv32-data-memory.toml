@@ -1,0 +1,30 @@
+schema_version = 2
+id = "board:riscv32-data-memory"
+name = "RISC-V 32 data-memory wait-state example profile"
+arch = "riscv32"
+cpu = "riscv32-bounded"
+
+[clocks.core]
+hz = 160_000_000
+confidence = "high"
+
+[[memory]]
+name = "flash"
+start = 0x2000_0000
+size = 0x0008_0000
+kind = "flash"
+executable = true
+fetch_wait_states = 1
+data_width_bytes = 4
+data_read_wait_states = 1
+data_write_wait_states = 2
+
+[[memory]]
+name = "sram"
+start = 0x8000_0000
+size = 0x0002_0000
+kind = "ram"
+executable = false
+data_width_bytes = 4
+data_read_wait_states = 1
+data_write_wait_states = 2

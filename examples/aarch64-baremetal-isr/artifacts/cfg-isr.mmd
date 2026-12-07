@@ -1,0 +1,53 @@
+flowchart LR
+  subgraph cfg0["_start\n0x0"]
+    direction LR
+    b0_0["bb 0x0<br/>8 insn<br/>adrp x0, #0x20020000<br/>add x0, x0, #0<br/>mov sp, x0<br/>nop<br/>adr x1, #0x800<br/>msr vbar_el1, x1<br/>isb<br/>bl #0xa38<br/>1 call(s)<br/>noreturn"]
+  end
+  subgraph cfg1["_vectors\n0x800"]
+    direction LR
+    b1_2048["bb 0x800<br/>1 insn<br/>b #0xa44<br/>1 call(s)<br/>noreturn"]
+  end
+  subgraph cfg2["sub_0x880\n0x880"]
+    direction LR
+    b2_2176["bb 0x880<br/>1 insn<br/>b #0xa24<br/>1 call(s)"]
+  end
+  subgraph cfg3["sub_0x900\n0x900"]
+    direction LR
+    b3_2304["bb 0x900<br/>1 insn<br/>b #0xa44<br/>1 call(s)<br/>noreturn"]
+  end
+  subgraph cfg4["sub_0x980\n0x980"]
+    direction LR
+    b4_2432["bb 0x980<br/>1 insn<br/>b #0xa44<br/>1 call(s)<br/>noreturn"]
+  end
+  subgraph cfg5["aarch64_baremetal_isr::delay\n0xa00"]
+    direction LR
+    b5_2560["bb 0xa00<br/>9 insn<br/>isb<br/>isb<br/>isb<br/>isb<br/>isb<br/>isb<br/>isb<br/>isb<br/>... +1 insn"]
+  end
+  subgraph cfg6["irq_handler\n0xa24"]
+    direction LR
+    b6_2596["bb 0xa24<br/>5 insn<br/>adrp x8, #0x20000000<br/>ldr w9, (x8)<br/>add w9, w9, #1<br/>str w9, (x8)<br/>ret"]
+  end
+  subgraph cfg7["main\n0xa38"]
+    direction LR
+    b7_2616["bb 0xa38<br/>1 insn<br/>str x30, (sp, #-0x10)!"]
+    b7_2620["bb 0xa3c<br/>1 insn<br/>bl #0xa00<br/>1 call(s)"]
+    b7_2624["bb 0xa40<br/>1 insn<br/>b #0xa3c"]
+    b7_2616 -->|fallthrough| b7_2620
+    b7_2620 -->|return| b7_2624
+    b7_2624 ==>|jump| b7_2620
+  end
+  subgraph cfg8["sync_exception_handler\n0xa44"]
+    direction LR
+    b8_2628["bb 0xa44<br/>2 insn<br/>wfi<br/>b #0xa44"]
+    b8_2628 ==>|jump| b8_2628
+  end
+  call0["main<br/>0xa38"]
+  b0_0 -.->|noreturn call| call0
+  call1["sync_exception_handler<br/>0xa44"]
+  b1_2048 -.->|noreturn call| call1
+  call2["irq_handler<br/>0xa24"]
+  b2_2176 -.->|tail call| call2
+  b3_2304 -.->|noreturn call| call1
+  b4_2432 -.->|noreturn call| call1
+  call3["aarch64_baremetal_isr::delay<br/>0xa00"]
+  b7_2620 -.->|call| call3

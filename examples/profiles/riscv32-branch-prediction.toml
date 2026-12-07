@@ -1,0 +1,29 @@
+schema_version = 2
+id = "board:riscv32-branch-prediction"
+name = "RISC-V 32 branch-prediction example profile"
+arch = "riscv32"
+cpu = "riscv32-bounded"
+
+[clocks.core]
+hz = 160_000_000
+confidence = "high"
+
+[[memory]]
+name = "flash"
+start = 0x2000_0000
+size = 0x0008_0000
+kind = "flash"
+executable = true
+fetch_wait_states = 1
+
+[[memory]]
+name = "sram"
+start = 0x8000_0000
+size = 0x0002_0000
+kind = "ram"
+executable = false
+
+[branch_prediction]
+model = "btfn"
+mispredict_penalty = 3
+max_states = 128
