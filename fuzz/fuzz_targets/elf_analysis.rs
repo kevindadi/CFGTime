@@ -1,8 +1,8 @@
 #![no_main]
 
-use elf2tdg::analysis::{AnalysisOptions, analyze_with_cfg};
-use elf2tdg::error::Error;
-use elf2tdg::loader;
+use cfgtime::analysis::{AnalysisOptions, analyze_with_cfg};
+use cfgtime::error::Error;
+use cfgtime::loader;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {

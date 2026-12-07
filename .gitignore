@@ -1,5 +1,7 @@
 /target
 examples/rust-concurrency/target
+examples/aarch64-baremetal-isr/target
+tests/fixtures/rust_baremetal/target
 tests/fixtures/rust_alloc_trait/target
 tests/fixtures/rust_static_trait/target
 **/*.rs.bk

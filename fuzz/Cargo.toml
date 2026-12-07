@@ -1,5 +1,5 @@
 [package]
-name = "elf2tdg-fuzz"
+name = "cfgtime-fuzz"
 version = "0.1.0"
 publish = false
 edition = "2024"
@@ -8,7 +8,7 @@ edition = "2024"
 cargo-fuzz = true
 
 [dependencies]
-elf2tdg = { path = "../crates/elf2tdg" }
+cfgtime = { path = "../crates/cfgtime" }
 libfuzzer-sys = "0.4"
 
 [[bin]]
