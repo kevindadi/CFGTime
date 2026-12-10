@@ -547,7 +547,7 @@ where
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn solve_bcet_ipet(
     cfg: &FunctionCfg,
     entry: NodeIndex,
@@ -618,6 +618,24 @@ fn solve_bcet_ipet(
     }
     let mut model_constraints =
         constraints(cfg, entry, &loops, &block_vars, &edge_vars, &loop_exit_vars);
+    for loop_ in &loops {
+        if loop_.has_exit
+            && let Some(min_bound) = loop_.min_bound
+            && min_bound > 0
+            && let Some(&header_var) = block_vars.get(&loop_.header)
+        {
+            let mut entry_flow = Expression::from(if loop_.is_entry { 1.0 } else { 0.0 });
+            for edge_id in &loop_.entry_edges {
+                if let Some(&edge_var) = edge_vars.get(edge_id) {
+                    entry_flow += edge_var;
+                }
+            }
+            model_constraints.push(constraint::geq(
+                Expression::from(header_var) - entry_flow * f64::from(min_bound),
+                0.0,
+            ));
+        }
+    }
     model_constraints.extend(non_loop_constraints(
         cfg,
         &block_vars,
@@ -941,6 +959,24 @@ fn solve_function(
     }
     let mut model_constraints =
         constraints(cfg, entry, &loops, &block_vars, &edge_vars, &loop_exit_vars);
+    for loop_ in &loops {
+        if loop_.has_exit
+            && let Some(min_bound) = loop_.min_bound
+            && min_bound > 0
+            && let Some(&header_var) = block_vars.get(&loop_.header)
+        {
+            let mut entry_flow = Expression::from(if loop_.is_entry { 1.0 } else { 0.0 });
+            for edge_id in &loop_.entry_edges {
+                if let Some(&edge_var) = edge_vars.get(edge_id) {
+                    entry_flow += edge_var;
+                }
+            }
+            model_constraints.push(constraint::geq(
+                Expression::from(header_var) - entry_flow * f64::from(min_bound),
+                0.0,
+            ));
+        }
+    }
     model_constraints.extend(non_loop_constraints(
         cfg,
         &block_vars,
@@ -2068,6 +2104,24 @@ fn solve_simple_ipet(
     }
     let mut model_constraints =
         constraints(cfg, entry, &loops, &block_vars, &edge_vars, &loop_exit_vars);
+    for loop_ in &loops {
+        if loop_.has_exit
+            && let Some(min_bound) = loop_.min_bound
+            && min_bound > 0
+            && let Some(&header_var) = block_vars.get(&loop_.header)
+        {
+            let mut entry_flow = Expression::from(if loop_.is_entry { 1.0 } else { 0.0 });
+            for edge_id in &loop_.entry_edges {
+                if let Some(&edge_var) = edge_vars.get(edge_id) {
+                    entry_flow += edge_var;
+                }
+            }
+            model_constraints.push(constraint::geq(
+                Expression::from(header_var) - entry_flow * f64::from(min_bound),
+                0.0,
+            ));
+        }
+    }
     model_constraints.extend(non_loop_constraints(
         cfg,
         &block_vars,
@@ -2154,6 +2208,7 @@ struct LoopModel {
     header: NodeIndex,
     blocks: Vec<NodeIndex>,
     bound: u32,
+    min_bound: Option<u32>,
     has_exit: bool,
     is_entry: bool,
     entry_edges: Vec<EdgeIndex>,
@@ -2208,6 +2263,7 @@ fn build_loops(
                 "loop-unbounded:0x{header_address:x}"
             )));
         };
+        let min_bound = facts.loop_min_bound(header_address, scope);
         let loop_set: BTreeSet<BlockId> = loop_.blocks.iter().cloned().collect();
         let has_exit = cfg.graph.edge_references().any(|edge| {
             loop_set.contains(&cfg.graph[edge.source()].id)
@@ -2234,6 +2290,7 @@ fn build_loops(
             header,
             blocks,
             bound,
+            min_bound,
             has_exit,
             is_entry: header == entry,
             entry_edges,

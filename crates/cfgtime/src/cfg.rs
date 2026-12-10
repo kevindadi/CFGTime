@@ -24,7 +24,7 @@ use crate::loader::{ArchKind, Image};
 use crate::rules::normalize_crate_hashes;
 
 /// Version of the JSON CFG document emitted by this module.
-pub const CFG_SCHEMA_VERSION: &str = "2.46";
+pub const CFG_SCHEMA_VERSION: &str = "2.47";
 
 /// A control-flow terminator classification for a basic block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -653,6 +653,8 @@ pub enum CfgMemoryResolution {
     Direct,
     /// The base register was recovered by the bounded value analysis.
     Register,
+    /// The address was resolved to a concrete stack-frame slot via abstract interpretation.
+    Stack,
     /// The address depends on an unknown register, index or stack value.
     Unresolved,
 }
@@ -1517,6 +1519,9 @@ pub struct CfgLoopBoundInfo {
     pub header: Addr,
     /// Maximum loop header iterations per external entry.
     pub bound: u32,
+    /// Minimum loop header iterations per external entry (used for sound BCET tightening).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_bound: Option<u32>,
     /// Caller context (immediate caller first), when contextual.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub context: Vec<String>,

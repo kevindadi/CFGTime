@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use capstone::RegId;
-use capstone::arch::riscv;
+use capstone::arch::{arm64, riscv, x86};
 use cfgtime_schema::{BlockId, FunctionId};
 use petgraph::Direction;
 use petgraph::stable_graph::NodeIndex;
@@ -32,6 +32,8 @@ pub(crate) struct InferredLoopBound {
     pub(crate) header: u64,
     /// Maximum loop-header visits per external entry.
     pub(crate) bound: u32,
+    /// Minimum loop-header visits per external entry, when deterministic.
+    pub(crate) min_bound: Option<u32>,
     /// Human-readable derivation.
     pub(crate) detail: String,
 }
@@ -42,10 +44,6 @@ pub(crate) fn infer_program(
     decoded_by_function: &BTreeMap<u64, Vec<DecodedInsn>>,
     arch: ArchKind,
 ) -> Vec<InferredLoopBound> {
-    if arch == ArchKind::X86_64 {
-        // x86 flag semantics are not modeled by the counted-loop recognizer.
-        return Vec::new();
-    }
     let mut bounds = Vec::new();
     for function in &program.functions {
         let Some(decoded) = decoded_by_function.get(&function.address) else {
@@ -62,11 +60,12 @@ pub(crate) fn infer_program(
             continue;
         }
         for loop_ in &analysis.loops {
-            if let Some((header, bound, detail)) = context.infer_loop(loop_) {
+            if let Some((header, bound, min_bound, detail)) = context.infer_loop(loop_) {
                 bounds.push(InferredLoopBound {
                     function: function.id.clone(),
                     header,
                     bound,
+                    min_bound,
                     detail,
                 });
             }
@@ -128,6 +127,20 @@ enum EvalOrder {
     UpdateFirst,
 }
 
+struct InductionUpdate {
+    node: NodeIndex,
+    address: u64,
+    counter: RegId,
+    compare_alias: Option<RegId>,
+    step: i64,
+}
+
+impl InductionUpdate {
+    fn matches_reg(&self, reg: RegId) -> bool {
+        reg == self.counter || self.compare_alias == Some(reg)
+    }
+}
+
 struct LoopAnalysis<'a> {
     cfg: &'a FunctionCfg,
     analysis: &'a CfgGraphAnalysis,
@@ -182,7 +195,8 @@ impl<'a> LoopAnalysis<'a> {
         })
     }
 
-    fn infer_loop(&self, loop_: &CfgLoop) -> Option<(u64, u32, String)> {
+    #[allow(clippy::too_many_lines)]
+    fn infer_loop(&self, loop_: &CfgLoop) -> Option<(u64, u32, Option<u32>, String)> {
         if loop_.backedges.len() != 1 {
             return None;
         }
@@ -234,28 +248,77 @@ impl<'a> LoopAnalysis<'a> {
         let branch_relation = relation_for_branch(self.arch, &branch.mnemonic)?;
         let exit_taken = exit_kind == CfgEdgeKind::Branch;
 
-        let (update_node, update_address, counter, step) = self.update(&loop_nodes)?;
-        let order = self.loop_order(latch_id, update_node, branch_node)?;
+        let mut matched: Option<(u64, u32, Option<u32>, String)> = None;
+        for upd in self.updates(&loop_nodes)? {
+            let Some(order) = self.loop_order(latch_id, upd.node, branch_node) else {
+                continue;
+            };
 
-        let (limit, comparison_relation) = self.comparison(
-            branch_node,
-            branch,
-            branch_relation,
-            update_address,
-            counter,
-        )?;
-        let continue_relation = if exit_taken {
-            comparison_relation.negate()
-        } else {
-            comparison_relation
-        };
-        let initial = self.initializer(header_node, &loop_nodes, counter)?;
-        let bound = trip_bound(initial, limit, step, continue_relation, order)?;
-        let detail = format!(
-            "auto counted loop: init={initial} limit={limit} step={step} continue={} bound={bound}",
-            continue_relation.name()
-        );
-        Some((header_address, bound, detail))
+            let immediate_cmp = self.comparison(branch_node, branch, branch_relation, &upd);
+            let reg_limit_cmp = if immediate_cmp.is_some() {
+                None
+            } else {
+                self.register_comparison(branch_node, branch, branch_relation, &upd)
+                    .and_then(|(limit_reg, cmp_rel)| {
+                        if self.register_written_in_loop(&loop_nodes, limit_reg) {
+                            return None;
+                        }
+                        let limit = match self.dominating_single_def(
+                            header_node,
+                            &loop_nodes,
+                            limit_reg,
+                        )? {
+                            ValueSource::Immediate(v) => v,
+                            ValueSource::Copy(src) if self.is_zero_copy(src) => 0,
+                            _ => return None,
+                        };
+                        Some((limit, cmp_rel))
+                    })
+            };
+
+            let candidate = if let Some((limit, comparison_relation)) =
+                immediate_cmp.or(reg_limit_cmp)
+            {
+                let continue_relation = if exit_taken {
+                    comparison_relation.negate()
+                } else {
+                    comparison_relation
+                };
+                self.initializer(header_node, &loop_nodes, upd.counter)
+                    .and_then(|initial| {
+                        trip_bound(initial, limit, upd.step, continue_relation, order).map(|bound| {
+                            let detail = format!(
+                                "auto counted loop: init={initial} limit={limit} step={} continue={} bound={bound}",
+                                upd.step,
+                                continue_relation.name()
+                            );
+                            (header_address, bound, Some(bound), detail)
+                        })
+                    })
+            } else {
+                // Fall back to two-pointer slice-iterator recognition (`ptr += stride`
+                // until `ptr == end` where `end == base + total_bytes`).
+                self.infer_slice_pointer_loop(
+                    header_node,
+                    &loop_nodes,
+                    branch_node,
+                    branch,
+                    branch_relation,
+                    exit_taken,
+                    &upd,
+                    order,
+                )
+                .map(|(bound, detail)| (header_address, bound, Some(bound), detail))
+            };
+
+            if let Some(found) = candidate {
+                if matched.is_some() {
+                    return None;
+                }
+                matched = Some(found);
+            }
+        }
+        matched
     }
 
     fn single_exit(&self, loop_nodes: &BTreeSet<NodeIndex>) -> Option<(NodeIndex, CfgEdgeKind)> {
@@ -274,10 +337,11 @@ impl<'a> LoopAnalysis<'a> {
         matches!(kind, CfgEdgeKind::Branch | CfgEdgeKind::Fallthrough).then_some((node, kind))
     }
 
-    fn update(&self, loop_nodes: &BTreeSet<NodeIndex>) -> Option<(NodeIndex, u64, RegId, i64)> {
+    fn updates(&self, loop_nodes: &BTreeSet<NodeIndex>) -> Option<Vec<InductionUpdate>> {
         let mut updates = Vec::new();
         for &node in loop_nodes {
-            for insn in &self.cfg.graph[node].instructions {
+            let block_insns = &self.cfg.graph[node].instructions;
+            for (idx, insn) in block_insns.iter().enumerate() {
                 let decoded = self.instructions.get(&insn.address)?;
                 if decoded.is_call {
                     return None;
@@ -287,34 +351,77 @@ impl<'a> LoopAnalysis<'a> {
                 };
                 let dest = normalize_register(self.arch, effect.dest);
                 if let ValueSource::AddImmediate { base, imm } = effect.source
-                    && normalize_register(self.arch, base) == dest
                     && imm != 0
+                    && !has_shifted_operand(&decoded.operands)
                 {
-                    if has_shifted_operand(&decoded.operands) {
-                        return None;
+                    let base_norm = normalize_register(self.arch, base);
+                    if base_norm == dest {
+                        if self.count_reg_writes_in_loop(loop_nodes, dest) == Some(1) {
+                            updates.push(InductionUpdate {
+                                node,
+                                address: insn.address,
+                                counter: dest,
+                                compare_alias: None,
+                                step: imm,
+                            });
+                        }
+                    } else if let Some(copy_insn) = block_insns[idx + 1..].iter().find(|later| {
+                        self.instructions
+                            .get(&later.address)
+                            .and_then(|d| d.value)
+                            .is_some_and(|e| {
+                                normalize_register(self.arch, e.dest) == base_norm
+                                    && matches!(e.source, ValueSource::Copy(src) if normalize_register(self.arch, src) == dest)
+                            })
+                    }) {
+                        // Two-instruction SSA update (`tmp = ctr + imm; ...; ctr = tmp`).
+                        if self.count_reg_writes_in_loop(loop_nodes, base_norm) == Some(1)
+                            && self.count_reg_writes_in_loop(loop_nodes, dest) == Some(1)
+                        {
+                            updates.push(InductionUpdate {
+                                node,
+                                address: copy_insn.address,
+                                counter: base_norm,
+                                compare_alias: Some(dest),
+                                step: imm,
+                            });
+                        }
                     }
-                    updates.push((node, insn.address, dest, imm));
                 }
             }
         }
-        if updates.len() != 1 {
-            return None;
+        (!updates.is_empty()).then_some(updates)
+    }
+
+    fn instruction_writes_reg(&self, decoded: &DecodedInsn, norm_reg: RegId) -> bool {
+        if is_pure_compare_mnemonic(self.arch, &decoded.mnemonic) {
+            return false;
         }
-        let (node, address, counter, step) = updates[0];
+        decoded
+            .regs_write
+            .iter()
+            .any(|r| normalize_register(self.arch, *r) == norm_reg)
+            || decoded
+                .value
+                .is_some_and(|e| normalize_register(self.arch, e.dest) == norm_reg)
+    }
+
+    fn count_reg_writes_in_loop(
+        &self,
+        loop_nodes: &BTreeSet<NodeIndex>,
+        reg: RegId,
+    ) -> Option<usize> {
+        let norm = normalize_register(self.arch, reg);
+        let mut count = 0_usize;
         for &loop_node in loop_nodes {
             for insn in &self.cfg.graph[loop_node].instructions {
                 let decoded = self.instructions.get(&insn.address)?;
-                if insn.address != address
-                    && decoded
-                        .regs_write
-                        .iter()
-                        .any(|register| normalize_register(self.arch, *register) == counter)
-                {
-                    return None;
+                if self.instruction_writes_reg(decoded, norm) {
+                    count += 1;
                 }
             }
         }
-        Some((node, address, counter, step))
+        Some(count)
     }
 
     fn loop_order(
@@ -345,37 +452,46 @@ impl<'a> LoopAnalysis<'a> {
             .is_some_and(|set| set.contains(dominator))
     }
 
+    fn find_flag_producer(
+        &self,
+        branch_block: &crate::cfg::CfgBlock,
+        branch_index: usize,
+    ) -> Option<&'a DecodedInsn> {
+        for index in (0..branch_index).rev() {
+            let candidate = &branch_block.instructions[index];
+            let decoded = *self.instructions.get(&candidate.address)?;
+            if modifies_condition_flags(self.arch, decoded) {
+                return Some(decoded);
+            }
+        }
+        None
+    }
+
     fn comparison(
         &self,
         branch_node: NodeIndex,
         branch: &DecodedInsn,
         branch_relation: Relation,
-        update_address: u64,
-        counter: RegId,
+        upd: &InductionUpdate,
     ) -> Option<(u64, Relation)> {
         let branch_block = &self.cfg.graph[branch_node];
         let branch_index = branch_block.instructions.len().checked_sub(1)?;
         match self.arch {
             ArchKind::Aarch64 => {
-                if let Some(index) = branch_index.checked_sub(1) {
-                    let previous = &branch_block.instructions[index];
-                    let decoded = *self.instructions.get(&previous.address)?;
-                    if decoded.compare.is_some() && has_shifted_operand(&decoded.operands) {
+                let decoded = self.find_flag_producer(branch_block, branch_index)?;
+                if decoded.compare.is_some() && has_shifted_operand(&decoded.operands) {
+                    return None;
+                }
+                if let Some((register, limit)) = decoded.compare
+                    && upd.matches_reg(normalize_register(self.arch, register))
+                {
+                    return Some((limit, branch_relation));
+                }
+                if decoded.address == upd.address && is_flag_setting_add_or_sub(&decoded.mnemonic) {
+                    if !matches!(branch_relation, Relation::Eq | Relation::Ne) {
                         return None;
                     }
-                    if let Some((register, limit)) = decoded.compare
-                        && normalize_register(self.arch, register) == counter
-                    {
-                        return Some((limit, branch_relation));
-                    }
-                    if previous.address == update_address
-                        && is_flag_setting_add_or_sub(&decoded.mnemonic)
-                    {
-                        if !matches!(branch_relation, Relation::Eq | Relation::Ne) {
-                            return None;
-                        }
-                        return Some((0, branch_relation));
-                    }
+                    return Some((0, branch_relation));
                 }
                 None
             }
@@ -384,9 +500,9 @@ impl<'a> LoopAnalysis<'a> {
                 if let Some((left, right)) = branch.branch_registers {
                     let left = normalize_register(self.arch, left);
                     let right = normalize_register(self.arch, right);
-                    if left == counter && right == zero {
+                    if upd.matches_reg(left) && right == zero {
                         Some((0, branch_relation))
-                    } else if right == counter && left == zero {
+                    } else if upd.matches_reg(right) && left == zero {
                         Some((0, branch_relation.reverse()))
                     } else {
                         None
@@ -397,14 +513,210 @@ impl<'a> LoopAnalysis<'a> {
                         .iter()
                         .map(|register| normalize_register(self.arch, *register));
                     let register = registers.next()?;
-                    if registers.next().is_some() || register != counter {
+                    if registers.next().is_some() || !upd.matches_reg(register) {
                         return None;
                     }
                     Some((0, branch_relation))
                 }
             }
-            ArchKind::X86_64 => None,
+            ArchKind::X86_64 => {
+                let decoded = self.find_flag_producer(branch_block, branch_index)?;
+                if decoded.compare.is_some() && has_shifted_operand(&decoded.operands) {
+                    return None;
+                }
+                if let Some((register, limit)) = decoded.compare
+                    && upd.matches_reg(normalize_register(self.arch, register))
+                {
+                    return Some((limit, branch_relation));
+                }
+                if decoded.address == upd.address
+                    && is_x86_flag_setting_inc_dec_add_sub(&decoded.mnemonic)
+                {
+                    if !matches!(branch_relation, Relation::Eq | Relation::Ne) {
+                        return None;
+                    }
+                    return Some((0, branch_relation));
+                }
+                None
+            }
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn infer_slice_pointer_loop(
+        &self,
+        header_node: NodeIndex,
+        loop_nodes: &BTreeSet<NodeIndex>,
+        branch_node: NodeIndex,
+        branch: &DecodedInsn,
+        branch_relation: Relation,
+        exit_taken: bool,
+        upd: &InductionUpdate,
+        order: EvalOrder,
+    ) -> Option<(u32, String)> {
+        if upd.step <= 0 {
+            return None;
+        }
+        let (limit_reg, cmp_rel) =
+            self.register_comparison(branch_node, branch, branch_relation, upd)?;
+        if self.register_written_in_loop(loop_nodes, limit_reg) {
+            return None;
+        }
+        let ptr_init = self.dominating_single_def(header_node, loop_nodes, upd.counter)?;
+        let limit_init = self.dominating_single_def(header_node, loop_nodes, limit_reg)?;
+
+        let total_bytes: i64 = match (ptr_init, limit_init) {
+            (
+                ValueSource::Immediate(a) | ValueSource::Address(a),
+                ValueSource::Immediate(b) | ValueSource::Address(b),
+            ) => i64::try_from(b.checked_sub(a)?).ok()?,
+            (
+                ValueSource::Copy(base_ptr),
+                ValueSource::AddImmediate {
+                    base: limit_base,
+                    imm,
+                },
+            ) if normalize_register(self.arch, base_ptr)
+                == normalize_register(self.arch, limit_base) =>
+            {
+                imm
+            }
+            (
+                ValueSource::AddImmediate {
+                    base: ptr_base,
+                    imm: ptr_off,
+                },
+                ValueSource::AddImmediate {
+                    base: limit_base,
+                    imm: limit_off,
+                },
+            ) if normalize_register(self.arch, ptr_base)
+                == normalize_register(self.arch, limit_base) =>
+            {
+                limit_off.checked_sub(ptr_off)?
+            }
+            _ => {
+                if let ValueSource::AddImmediate { base, imm } = limit_init
+                    && normalize_register(self.arch, base) == upd.counter
+                {
+                    imm
+                } else {
+                    return None;
+                }
+            }
+        };
+
+        if total_bytes < 0 || total_bytes > i64::from(i32::MAX) || total_bytes % upd.step != 0 {
+            return None;
+        }
+        let continue_relation = if exit_taken {
+            cmp_rel.negate()
+        } else {
+            cmp_rel
+        };
+        let limit_u64 = u64::try_from(total_bytes).ok()?;
+        let bound = trip_bound(0, limit_u64, upd.step, continue_relation, order)?;
+        let detail = format!(
+            "auto slice-pointer loop: span={total_bytes}B step={}B continue={} bound={bound}",
+            upd.step,
+            continue_relation.name()
+        );
+        Some((bound, detail))
+    }
+
+    fn register_comparison(
+        &self,
+        branch_node: NodeIndex,
+        branch: &DecodedInsn,
+        branch_relation: Relation,
+        upd: &InductionUpdate,
+    ) -> Option<(RegId, Relation)> {
+        let pair = match self.arch {
+            ArchKind::Riscv32 | ArchKind::Riscv64 => branch.branch_registers,
+            ArchKind::Aarch64 | ArchKind::X86_64 => {
+                let branch_block = &self.cfg.graph[branch_node];
+                let branch_index = branch_block.instructions.len().checked_sub(1)?;
+                self.find_flag_producer(branch_block, branch_index)?
+                    .compare_registers
+            }
+        }?;
+        let lhs = normalize_register(self.arch, pair.0);
+        let rhs = normalize_register(self.arch, pair.1);
+        if upd.matches_reg(lhs) && !upd.matches_reg(rhs) {
+            Some((rhs, branch_relation))
+        } else if upd.matches_reg(rhs) && !upd.matches_reg(lhs) {
+            Some((lhs, branch_relation.reverse()))
+        } else {
+            None
+        }
+    }
+
+    #[allow(clippy::cast_possible_truncation)]
+    fn is_zero_copy(&self, src: RegId) -> bool {
+        let norm = normalize_register(self.arch, src).0;
+        match self.arch {
+            ArchKind::Aarch64 => norm == arm64::Arm64Reg::ARM64_REG_XZR as u16,
+            ArchKind::Riscv32 | ArchKind::Riscv64 => norm == riscv::RiscVReg::RISCV_REG_ZERO as u16,
+            ArchKind::X86_64 => false,
+        }
+    }
+
+    fn register_written_in_loop(&self, loop_nodes: &BTreeSet<NodeIndex>, reg: RegId) -> bool {
+        let norm = normalize_register(self.arch, reg);
+        loop_nodes.iter().any(|&node| {
+            self.cfg.graph[node].instructions.iter().any(|insn| {
+                self.instructions
+                    .get(&insn.address)
+                    .is_some_and(|decoded| self.instruction_writes_reg(decoded, norm))
+            })
+        })
+    }
+
+    fn dominating_single_def(
+        &self,
+        header_node: NodeIndex,
+        loop_nodes: &BTreeSet<NodeIndex>,
+        target: RegId,
+    ) -> Option<ValueSource> {
+        let norm_target = normalize_register(self.arch, target);
+        let header_id = &self.cfg.graph[header_node].id;
+        let ancestors = reachable(header_node, &self.predecessors);
+        let mut defs = Vec::new();
+        for &node in &ancestors {
+            if loop_nodes.contains(&node) {
+                continue;
+            }
+            for insn in &self.cfg.graph[node].instructions {
+                let decoded = *self.instructions.get(&insn.address)?;
+                if !self.instruction_writes_reg(decoded, norm_target) {
+                    continue;
+                }
+                let effect = decoded.value?;
+                if normalize_register(self.arch, effect.dest) != norm_target
+                    || has_shifted_operand(&decoded.operands)
+                {
+                    return None;
+                }
+                defs.push((node, effect.source));
+            }
+        }
+        if defs.len() != 1 {
+            return None;
+        }
+        let (def_node, source) = defs[0];
+        if !self.dominates(&self.cfg.graph[def_node].id, header_id) {
+            return None;
+        }
+        let descendants = reachable(def_node, &self.successors);
+        for node in descendants.intersection(&ancestors).copied() {
+            for insn in &self.cfg.graph[node].instructions {
+                let decoded = *self.instructions.get(&insn.address)?;
+                if decoded.is_call {
+                    return None;
+                }
+            }
+        }
+        Some(source)
     }
 
     fn initializer(
@@ -422,19 +734,17 @@ impl<'a> LoopAnalysis<'a> {
             }
             for insn in &self.cfg.graph[node].instructions {
                 let decoded = *self.instructions.get(&insn.address)?;
-                if !decoded
-                    .regs_write
-                    .iter()
-                    .any(|register| normalize_register(self.arch, *register) == counter)
-                {
+                if !self.instruction_writes_reg(decoded, counter) {
                     continue;
                 }
                 let effect = decoded.value?;
                 if normalize_register(self.arch, effect.dest) != counter {
                     return None;
                 }
-                let ValueSource::Immediate(value) = effect.source else {
-                    return None;
+                let value = match effect.source {
+                    ValueSource::Immediate(value) => value,
+                    ValueSource::Copy(src) if self.is_zero_copy(src) => 0,
+                    _ => return None,
                 };
                 if has_shifted_operand(&decoded.operands) {
                     return None;
@@ -487,6 +797,79 @@ fn is_flag_setting_add_or_sub(mnemonic: &str) -> bool {
     matches!(mnemonic, "subs" | "adds")
 }
 
+fn is_pure_compare_mnemonic(arch: ArchKind, mnemonic: &str) -> bool {
+    let m = mnemonic.to_ascii_lowercase();
+    match arch {
+        ArchKind::Aarch64 => matches!(m.as_str(), "cmp" | "cmn" | "tst" | "ccmp" | "ccmn"),
+        ArchKind::X86_64 => m.starts_with("cmp") || m.starts_with("test"),
+        ArchKind::Riscv32 | ArchKind::Riscv64 => false,
+    }
+}
+
+fn is_x86_flag_setting_inc_dec_add_sub(mnemonic: &str) -> bool {
+    matches!(
+        mnemonic,
+        "add"
+            | "addl"
+            | "addq"
+            | "sub"
+            | "subl"
+            | "subq"
+            | "inc"
+            | "incl"
+            | "incq"
+            | "dec"
+            | "decl"
+            | "decq"
+    )
+}
+
+fn modifies_condition_flags(arch: ArchKind, decoded: &DecodedInsn) -> bool {
+    match arch {
+        ArchKind::Aarch64 => {
+            decoded
+                .regs_write
+                .iter()
+                .any(|reg| u32::from(reg.0) == arm64::Arm64Reg::ARM64_REG_NZCV)
+                || matches!(
+                    decoded.mnemonic.as_str(),
+                    "cmp"
+                        | "cmn"
+                        | "tst"
+                        | "ccmp"
+                        | "ccmn"
+                        | "adds"
+                        | "subs"
+                        | "ands"
+                        | "bics"
+                        | "adcs"
+                        | "sbcs"
+                )
+        }
+        ArchKind::X86_64 => {
+            decoded
+                .regs_write
+                .iter()
+                .any(|reg| u32::from(reg.0) == x86::X86Reg::X86_REG_EFLAGS)
+                || is_x86_flag_setting_inc_dec_add_sub(&decoded.mnemonic)
+                || matches!(
+                    decoded.mnemonic.as_str(),
+                    "cmp"
+                        | "cmpl"
+                        | "cmpq"
+                        | "cmpw"
+                        | "cmpb"
+                        | "test"
+                        | "testl"
+                        | "testq"
+                        | "testw"
+                        | "testb"
+                )
+        }
+        ArchKind::Riscv32 | ArchKind::Riscv64 => false,
+    }
+}
+
 fn relation_for_branch(arch: ArchKind, mnemonic: &str) -> Option<Relation> {
     let mnemonic = mnemonic.to_ascii_lowercase();
     match arch {
@@ -514,7 +897,15 @@ fn relation_for_branch(arch: ArchKind, mnemonic: &str) -> Option<Relation> {
                 _ => None,
             }
         }
-        ArchKind::X86_64 => None,
+        ArchKind::X86_64 => match mnemonic.as_str() {
+            "je" | "jz" => Some(Relation::Eq),
+            "jne" | "jnz" => Some(Relation::Ne),
+            "jl" | "jnge" | "jb" | "jnae" | "jc" => Some(Relation::Lt),
+            "jle" | "jng" | "jbe" | "jna" => Some(Relation::Le),
+            "jg" | "jnle" | "ja" | "jnbe" => Some(Relation::Gt),
+            "jge" | "jnl" | "jae" | "jnb" | "jnc" => Some(Relation::Ge),
+            _ => None,
+        },
     }
 }
 
@@ -720,7 +1111,24 @@ mod tests {
             .collect();
         let context = LoopAnalysis::new(cfg, &analysis, &instructions, arch);
         let loop_ = analysis.loops.first()?;
-        context.infer_loop(loop_).map(|(_, bound, _)| bound)
+        context.infer_loop(loop_).map(|(_, bound, _, _)| bound)
+    }
+
+    fn check_inferred_min_max(
+        cfg: &FunctionCfg,
+        decoded_instructions: &[DecodedInsn],
+        arch: ArchKind,
+    ) -> Option<(u32, Option<u32>)> {
+        let analysis = cfg_graph::analyze(cfg);
+        let instructions: BTreeMap<u64, &DecodedInsn> = decoded_instructions
+            .iter()
+            .map(|insn| (insn.address, insn))
+            .collect();
+        let context = LoopAnalysis::new(cfg, &analysis, &instructions, arch);
+        let loop_ = analysis.loops.first()?;
+        context
+            .infer_loop(loop_)
+            .map(|(_, bound, min_bound, _)| (bound, min_bound))
     }
 
     #[test]
@@ -956,5 +1364,182 @@ mod tests {
         let program = ProgramCfg::new(Vec::new());
         assert!(infer_program(&program, &BTreeMap::new(), ArchKind::Aarch64).is_empty());
         let _ = FunctionId::new("fn:0x0");
+    }
+
+    #[test]
+    fn infers_x86_counted_loop_and_min_bound() {
+        let cfg = FunctionCfg::build(
+            vec![
+                block(
+                    0x2000,
+                    vec![cfg_insn(0x2000, "mov")],
+                    CfgTerminator::Fallthrough,
+                ),
+                block(
+                    0x2004,
+                    vec![
+                        cfg_insn(0x2004, "add"),
+                        cfg_insn(0x2008, "cmp"),
+                        cfg_insn(0x200c, "jb"),
+                    ],
+                    CfgTerminator::Branch,
+                ),
+                block(0x2010, vec![cfg_insn(0x2010, "ret")], CfgTerminator::Return),
+            ],
+            vec![
+                edge(0x2000, 0x2004, CfgEdgeKind::Fallthrough),
+                edge(0x2004, 0x2004, CfgEdgeKind::Branch),
+                edge(0x2004, 0x2010, CfgEdgeKind::Fallthrough),
+            ],
+            Some(0x2000),
+        );
+
+        let mut init = decoded(0x2000, "mov");
+        init.value = Some(ValueEffect {
+            dest: R0,
+            source: ValueSource::Immediate(0),
+        });
+        init.regs_write = vec![R0];
+
+        let mut add = decoded(0x2004, "add");
+        add.value = Some(ValueEffect {
+            dest: R0,
+            source: ValueSource::AddImmediate { base: R0, imm: 1 },
+        });
+        add.regs_write = vec![R0];
+
+        let mut cmp = decoded(0x2008, "cmp");
+        cmp.regs_read = vec![R0];
+        cmp.compare = Some((R0, 5));
+
+        let mut jb = decoded(0x200c, "jb");
+        jb.is_jump = true;
+        jb.is_conditional = true;
+        jb.direct_target = Some(0x2004);
+
+        assert_eq!(
+            check_inferred_min_max(&cfg, &[init, add, cmp, jb], ArchKind::X86_64),
+            Some((6, Some(6)))
+        );
+    }
+
+    #[test]
+    fn infers_slice_pointer_loop_bounds() {
+        const R2: RegId = RegId(12);
+        let cfg = FunctionCfg::build(
+            vec![
+                block(
+                    0x4000,
+                    vec![cfg_insn(0x4000, "mv"), cfg_insn(0x4004, "addi")],
+                    CfgTerminator::Fallthrough,
+                ),
+                block(
+                    0x4008,
+                    vec![cfg_insn(0x4008, "addi"), cfg_insn(0x400c, "bne")],
+                    CfgTerminator::Branch,
+                ),
+                block(0x4010, vec![cfg_insn(0x4010, "ret")], CfgTerminator::Return),
+            ],
+            vec![
+                edge(0x4000, 0x4008, CfgEdgeKind::Fallthrough),
+                edge(0x4008, 0x4008, CfgEdgeKind::Branch),
+                edge(0x4008, 0x4010, CfgEdgeKind::Fallthrough),
+            ],
+            Some(0x4000),
+        );
+
+        // `ptr = mv base (R2)` and `end = addi base, 16` -> 4 elements of 4 bytes.
+        let mut init_ptr = decoded(0x4000, "mv");
+        init_ptr.value = Some(ValueEffect {
+            dest: R0,
+            source: ValueSource::Copy(R2),
+        });
+        init_ptr.regs_write = vec![R0];
+
+        let mut init_end = decoded(0x4004, "addi");
+        init_end.value = Some(ValueEffect {
+            dest: R1,
+            source: ValueSource::AddImmediate { base: R2, imm: 16 },
+        });
+        init_end.regs_write = vec![R1];
+
+        let mut step_ptr = decoded(0x4008, "addi");
+        step_ptr.value = Some(ValueEffect {
+            dest: R0,
+            source: ValueSource::AddImmediate { base: R0, imm: 4 },
+        });
+        step_ptr.regs_write = vec![R0];
+
+        let mut bne = decoded(0x400c, "bne");
+        bne.is_jump = true;
+        bne.is_conditional = true;
+        bne.direct_target = Some(0x4008);
+        bne.branch_registers = Some((R0, R1));
+
+        assert_eq!(
+            check_inferred_min_max(
+                &cfg,
+                &[init_ptr, init_end, step_ptr, bne],
+                ArchKind::Riscv64
+            ),
+            Some((5, Some(5)))
+        );
+    }
+
+    #[test]
+    fn infers_riscv_upward_register_bound_loop() {
+        let cfg = FunctionCfg::build(
+            vec![
+                block(
+                    0x5000,
+                    vec![cfg_insn(0x5000, "li"), cfg_insn(0x5004, "li")],
+                    CfgTerminator::Fallthrough,
+                ),
+                block(
+                    0x5008,
+                    vec![cfg_insn(0x5008, "addi"), cfg_insn(0x500c, "bne")],
+                    CfgTerminator::Branch,
+                ),
+                block(0x5010, vec![cfg_insn(0x5010, "ret")], CfgTerminator::Return),
+            ],
+            vec![
+                edge(0x5000, 0x5008, CfgEdgeKind::Fallthrough),
+                edge(0x5008, 0x5008, CfgEdgeKind::Branch),
+                edge(0x5008, 0x5010, CfgEdgeKind::Fallthrough),
+            ],
+            Some(0x5000),
+        );
+
+        let mut init_ctr = decoded(0x5000, "li");
+        init_ctr.value = Some(ValueEffect {
+            dest: R0,
+            source: ValueSource::Immediate(0),
+        });
+        init_ctr.regs_write = vec![R0];
+
+        let mut init_limit = decoded(0x5004, "li");
+        init_limit.value = Some(ValueEffect {
+            dest: R1,
+            source: ValueSource::Immediate(32),
+        });
+        init_limit.regs_write = vec![R1];
+
+        let mut step = decoded(0x5008, "addi");
+        step.value = Some(ValueEffect {
+            dest: R0,
+            source: ValueSource::AddImmediate { base: R0, imm: 1 },
+        });
+        step.regs_write = vec![R0];
+
+        let mut bne = decoded(0x500c, "bne");
+        bne.is_jump = true;
+        bne.is_conditional = true;
+        bne.direct_target = Some(0x5008);
+        bne.branch_registers = Some((R0, R1));
+
+        assert_eq!(
+            check_inferred_min_max(&cfg, &[init_ctr, init_limit, step, bne], ArchKind::Riscv64),
+            Some((33, Some(33)))
+        );
     }
 }

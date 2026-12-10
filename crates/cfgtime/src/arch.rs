@@ -51,6 +51,13 @@ pub enum ValueSource {
         /// Left shift applied to the addend.
         shift: u8,
     },
+    /// Bitwise AND an immediate mask with a register value (`andi`, `and`).
+    AndImmediate {
+        /// Base register.
+        base: RegId,
+        /// Unsigned immediate mask.
+        imm: u64,
+    },
     /// Shift a register left by a constant.
     ShiftRegister {
         /// Base register.
@@ -678,14 +685,28 @@ fn riscv_branch_registers(
     Some((registers.next()?, registers.next()?))
 }
 
+#[allow(clippy::cast_possible_truncation)]
 fn x86_compare(detail: &capstone::InsnDetail<'_>, mnemonic: &str) -> Option<(RegId, u64)> {
-    if !mnemonic.starts_with("cmp") {
-        return None;
-    }
     let ArchDetail::X86Detail(detail) = detail.arch_detail() else {
         return None;
     };
     let operands: Vec<_> = detail.operands().collect();
+    if mnemonic.starts_with("test") {
+        if let (Some(x86::X86OperandType::Reg(lhs)), Some(x86::X86OperandType::Reg(rhs))) = (
+            operands.first().map(|op| &op.op_type),
+            operands.get(1).map(|op| &op.op_type),
+        ) {
+            let lhs = x86_64_register(*lhs);
+            let rhs = x86_64_register(*rhs);
+            if lhs == rhs {
+                return Some((lhs, 0));
+            }
+        }
+        return None;
+    }
+    if !mnemonic.starts_with("cmp") {
+        return None;
+    }
     let (register, value) = match (&operands.first()?.op_type, &operands.get(1)?.op_type) {
         (x86::X86OperandType::Reg(register), x86::X86OperandType::Imm(value))
         | (x86::X86OperandType::Imm(value), x86::X86OperandType::Reg(register)) => {
@@ -1473,6 +1494,21 @@ fn aarch64_value_effect(detail: &capstone::InsnDetail<'_>, mnemonic: &str) -> Op
                 },
             })
         }
+        "and" | "ands" => {
+            let arm64::Arm64OperandType::Reg(base) = &operands.get(1)?.op_type else {
+                return None;
+            };
+            let arm64::Arm64OperandType::Imm(value) = &operands.get(2)?.op_type else {
+                return None;
+            };
+            Some(ValueEffect {
+                dest,
+                source: ValueSource::AndImmediate {
+                    base: aarch64_register(*base),
+                    imm: u64::from_ne_bytes(value.to_ne_bytes()),
+                },
+            })
+        }
         _ => None,
     }
 }
@@ -1494,11 +1530,52 @@ fn riscv_value_effect(
         return None;
     };
     let operands: Vec<_> = detail.operands().collect();
+    let mnemonic = mnemonic.strip_prefix("c.").unwrap_or(mnemonic);
+    if mnemonic == "addi16sp" {
+        let sp = RegId(riscv::RiscVReg::RISCV_REG_SP as u16);
+        let imm = operands.iter().find_map(|op| match op {
+            riscv::RiscVOperand::Imm(v) => Some(*v),
+            _ => None,
+        })?;
+        return Some(ValueEffect {
+            dest: sp,
+            source: ValueSource::AddImmediate { base: sp, imm },
+        });
+    }
     let Some(riscv::RiscVOperand::Reg(dest)) = operands.first() else {
         return None;
     };
     let dest = *dest;
-    let mnemonic = mnemonic.strip_prefix("c.").unwrap_or(mnemonic);
+    match mnemonic {
+        "addi4spn" => {
+            let sp = RegId(riscv::RiscVReg::RISCV_REG_SP as u16);
+            let imm = operands.iter().rev().find_map(|op| match op {
+                riscv::RiscVOperand::Imm(v) => Some(*v),
+                _ => None,
+            })?;
+            return Some(ValueEffect {
+                dest,
+                source: ValueSource::AddImmediate { base: sp, imm },
+            });
+        }
+        "andi" => {
+            let (base, mask) = match (operands.get(1), operands.get(2)) {
+                (Some(riscv::RiscVOperand::Reg(base)), Some(riscv::RiscVOperand::Imm(mask))) => {
+                    (*base, *mask)
+                }
+                (Some(riscv::RiscVOperand::Imm(mask)), None) => (dest, *mask),
+                _ => return None,
+            };
+            return Some(ValueEffect {
+                dest,
+                source: ValueSource::AndImmediate {
+                    base,
+                    imm: u64::from_ne_bytes(mask.to_ne_bytes()),
+                },
+            });
+        }
+        _ => {}
+    }
     match mnemonic {
         "auipc" => {
             let Some(riscv::RiscVOperand::Imm(value)) = operands.get(1) else {
@@ -1672,6 +1749,18 @@ fn x86_value_effect(
             | "add"
             | "addl"
             | "addq"
+            | "sub"
+            | "subl"
+            | "subq"
+            | "inc"
+            | "incl"
+            | "incq"
+            | "dec"
+            | "decl"
+            | "decq"
+            | "and"
+            | "andl"
+            | "andq"
     ) {
         return None;
     }
@@ -1685,6 +1774,21 @@ fn x86_value_effect(
     // Writing a 32-bit GPR zero-extends into its 64-bit parent. GCC emits
     // `mov $func,%edi` for an argument at -O0, so normalize both sides.
     let dest = x86_64_register(dest);
+    if matches!(mnemonic, "inc" | "incl" | "incq") {
+        return Some(ValueEffect {
+            dest,
+            source: ValueSource::AddImmediate { base: dest, imm: 1 },
+        });
+    }
+    if matches!(mnemonic, "dec" | "decl" | "decq") {
+        return Some(ValueEffect {
+            dest,
+            source: ValueSource::AddImmediate {
+                base: dest,
+                imm: -1,
+            },
+        });
+    }
     let source = match operands.get(1)?.op_type {
         x86::X86OperandType::Reg(register) => {
             let source = x86_64_register(register);
@@ -1696,12 +1800,33 @@ fn x86_value_effect(
                     addend: source,
                     shift: 0,
                 }
-            } else {
+            } else if matches!(mnemonic, "mov" | "movabs" | "movq" | "movslq" | "movsxd") {
                 ValueSource::Copy(source)
+            } else {
+                return None;
             }
         }
         x86::X86OperandType::Imm(value) => {
-            ValueSource::Immediate(u64::from_ne_bytes(value.to_ne_bytes()))
+            if mnemonic.starts_with("add") {
+                ValueSource::AddImmediate {
+                    base: dest,
+                    imm: value,
+                }
+            } else if mnemonic.starts_with("sub") {
+                ValueSource::AddImmediate {
+                    base: dest,
+                    imm: value.checked_neg()?,
+                }
+            } else if mnemonic.starts_with("and") {
+                ValueSource::AndImmediate {
+                    base: dest,
+                    imm: u64::from_ne_bytes(value.to_ne_bytes()),
+                }
+            } else if matches!(mnemonic, "mov" | "movabs" | "movq" | "movslq" | "movsxd") {
+                ValueSource::Immediate(u64::from_ne_bytes(value.to_ne_bytes()))
+            } else {
+                return None;
+            }
         }
         x86::X86OperandType::Mem(memory) => {
             if memory.index().0 != 0 {
@@ -1751,7 +1876,15 @@ fn x86_value_effect(
                     ValueSource::LoadAddress(target)
                 }
             } else if mnemonic.starts_with("lea") {
-                return None;
+                let base = x86_64_register(memory.base());
+                if memory.disp() == 0 {
+                    ValueSource::Copy(base)
+                } else {
+                    ValueSource::AddImmediate {
+                        base,
+                        imm: memory.disp(),
+                    }
+                }
             } else {
                 ValueSource::LoadFromRegister {
                     base: x86_64_register(memory.base()),
@@ -2160,5 +2293,92 @@ mod tests {
         let effect = insn.value.expect("mov abs value effect");
         assert_eq!(decoder.register_name(effect.dest).as_deref(), Some("rax"));
         assert_eq!(effect.source, ValueSource::LoadAddress(0x0080_0000));
+    }
+
+    #[test]
+    fn x86_add_sub_lea_and_effects() {
+        let decoder = Decoder::new(ArchKind::X86_64).unwrap();
+        // add rax, 1 -> 48 83 c0 01
+        let add_insn = decoder
+            .decode_one(&[0x48, 0x83, 0xc0, 0x01], 0x1000)
+            .unwrap()
+            .unwrap();
+        let eff = add_insn.value.expect("add value effect");
+        assert!(matches!(
+            eff.source,
+            ValueSource::AddImmediate { imm: 1, .. }
+        ));
+
+        // sub rsp, 0x20 -> 48 83 ec 20
+        let sub_insn = decoder
+            .decode_one(&[0x48, 0x83, 0xec, 0x20], 0x1004)
+            .unwrap()
+            .unwrap();
+        let eff = sub_insn.value.expect("sub value effect");
+        assert!(matches!(
+            eff.source,
+            ValueSource::AddImmediate { imm: -32, .. }
+        ));
+
+        // lea rcx, [rbp - 0x10] -> 48 8d 4d f0
+        let lea_insn = decoder
+            .decode_one(&[0x48, 0x8d, 0x4d, 0xf0], 0x1008)
+            .unwrap()
+            .unwrap();
+        let eff = lea_insn.value.expect("lea frame offset");
+        assert!(matches!(
+            eff.source,
+            ValueSource::AddImmediate { imm: -16, .. }
+        ));
+
+        // and eax, 3 -> 83 e0 03
+        let mask_insn = decoder
+            .decode_one(&[0x83, 0xe0, 0x03], 0x100c)
+            .unwrap()
+            .unwrap();
+        let eff = mask_insn.value.expect("and mask");
+        assert!(matches!(
+            eff.source,
+            ValueSource::AndImmediate { imm: 3, .. }
+        ));
+    }
+
+    #[test]
+    fn riscv_andi_and_c_addi16sp_effects() {
+        let rv64 = Decoder::new(ArchKind::Riscv64).unwrap();
+        // andi a0, a0, 3 -> 0x00357513
+        let andi = rv64
+            .decode_one(&[0x13, 0x75, 0x35, 0x00], 0x1000)
+            .unwrap()
+            .unwrap();
+        let eff = andi.value.expect("andi effect");
+        assert!(matches!(
+            eff.source,
+            ValueSource::AndImmediate { imm: 3, .. }
+        ));
+
+        // c.addi16sp sp, -32 -> 0x713d
+        let sp_sub = rv64.decode_one(&[0x3d, 0x71], 0x1004).unwrap().unwrap();
+        let eff = sp_sub.value.expect("c.addi16sp effect");
+        assert_eq!(rv64.register_name(eff.dest).as_deref(), Some("sp"));
+        assert!(matches!(
+            eff.source,
+            ValueSource::AddImmediate { imm: -32, .. }
+        ));
+    }
+
+    #[test]
+    fn aarch64_and_immediate_effect() {
+        let arm64 = Decoder::new(ArchKind::Aarch64).unwrap();
+        // and w0, w0, #3 -> 0x12000400
+        let and_insn = arm64
+            .decode_one(&[0x00, 0x04, 0x00, 0x12], 0x1000)
+            .unwrap()
+            .unwrap();
+        let eff = and_insn.value.expect("aarch64 and effect");
+        assert!(matches!(
+            eff.source,
+            ValueSource::AndImmediate { imm: 3, .. }
+        ));
     }
 }

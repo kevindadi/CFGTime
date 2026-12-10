@@ -171,6 +171,10 @@ fn resolve_effect(
             };
             Some(base_value | imm)
         }
+        ValueSource::AndImmediate { base, imm } => {
+            let base_value = resolve_register(image, decoded, index, base, depth + 1)?;
+            Some(base_value & imm)
+        }
         ValueSource::AddRegister { .. }
         | ValueSource::IndexedLoad { .. }
         | ValueSource::ShiftRegister { .. }
@@ -1560,6 +1564,7 @@ fn trace_argument(
             | ValueSource::Address(_)
             | ValueSource::LoadAddress(_)
             | ValueSource::OrImmediate { .. }
+            | ValueSource::AndImmediate { .. }
             | ValueSource::AddRegister { .. }
             | ValueSource::IndexedLoad { .. }
             | ValueSource::ShiftRegister { .. }
@@ -1610,6 +1615,7 @@ pub fn forwarded_argument_index(
             | ValueSource::LoadAddress(_)
             | ValueSource::AddImmediate { .. }
             | ValueSource::OrImmediate { .. }
+            | ValueSource::AndImmediate { .. }
             | ValueSource::AddRegister { .. }
             | ValueSource::IndexedLoad { .. }
             | ValueSource::ShiftRegister { .. }

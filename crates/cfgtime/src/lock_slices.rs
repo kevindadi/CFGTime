@@ -128,6 +128,7 @@ pub struct TaskLockProfile {
 /// Slices `function` into `2 * k + 1` sequential execution segments across its
 /// paired lock spans and computes `[bcet, wcet]` per segment.
 #[must_use]
+#[allow(clippy::too_many_lines)]
 pub fn slice_function_by_locks(program: &ProgramCfg, function: &CfgFunction) -> TaskLockProfile {
     let freq_hz = frequency_hz(program);
     let analysis = cfg_graph::analyze(&function.cfg);
@@ -162,10 +163,24 @@ pub fn slice_function_by_locks(program: &ProgramCfg, function: &CfgFunction) -> 
             map
         })
         .unwrap_or_default();
-    let default_loop_bound = program
+    let loop_min_bounds = program
         .wcet
         .as_ref()
-        .and_then(|wcet| wcet.default_loop_bound);
+        .and_then(|wcet| wcet.flow_facts.as_ref())
+        .map(|facts| {
+            let mut map = BTreeMap::new();
+            for entry in &facts.loops {
+                if entry.context.is_empty()
+                    && let Some(min_b) = entry.min_bound
+                {
+                    map.entry(entry.header.get())
+                        .and_modify(|current: &mut u32| *current = (*current).min(min_b))
+                        .or_insert(min_b);
+                }
+            }
+            map
+        })
+        .unwrap_or_default();
 
     let locks: Vec<LockResourceSpec> = spans.iter().map(|span| span.spec.clone()).collect();
     let Some(entry) = function.cfg.entry else {
@@ -184,7 +199,11 @@ pub fn slice_function_by_locks(program: &ProgramCfg, function: &CfgFunction) -> 
         analysis: &analysis,
         summaries: &function_summaries,
         loop_bounds: &loop_bounds,
-        default_loop_bound,
+        loop_min_bounds: &loop_min_bounds,
+        default_loop_bound: program
+            .wcet
+            .as_ref()
+            .and_then(|wcet| wcet.default_loop_bound),
         freq_hz,
         base_status: function
             .wcet
@@ -559,6 +578,7 @@ struct SegmentSliceContext<'a> {
     analysis: &'a CfgGraphAnalysis,
     summaries: &'a BTreeMap<FunctionId, &'a CfgFunctionWcet>,
     loop_bounds: &'a BTreeMap<u64, u32>,
+    loop_min_bounds: &'a BTreeMap<u64, u32>,
     default_loop_bound: Option<u32>,
     freq_hz: Option<u64>,
     base_status: CfgWcetStatus,
@@ -931,9 +951,22 @@ fn solve_segment_ilp(
         }
         let header_var = block_vars[&header];
         constraints.push(constraint::leq(
-            Expression::from(header_var) - entry_flow * f64::from(bound),
+            Expression::from(header_var) - entry_flow.clone() * f64::from(bound),
             0.0,
         ));
+        if let Some(&min_bound) = ctx.loop_min_bounds.get(&header_addr)
+            && min_bound > 0
+            && loop_set.iter().all(|b_id| {
+                node_by_id
+                    .get(b_id)
+                    .is_some_and(|n| active_nodes.contains(n))
+            })
+        {
+            constraints.push(constraint::geq(
+                Expression::from(header_var) - entry_flow * f64::from(min_bound),
+                0.0,
+            ));
+        }
     }
 
     let mut min_obj = Expression::from(0.0);

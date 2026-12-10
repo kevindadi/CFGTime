@@ -37,6 +37,7 @@ const MAX_SPECIFIC_ITERATION: u32 = 256;
 #[derive(Clone, Debug)]
 struct LoopBound {
     bound: u32,
+    min_bound: Option<u32>,
     source: String,
 }
 
@@ -240,6 +241,7 @@ impl FlowFacts {
                         header,
                         LoopBound {
                             bound,
+                            min_bound: None,
                             source: "board-profile [wcet]".to_owned(),
                         },
                     )
@@ -291,6 +293,17 @@ impl FlowFacts {
             (Some(baseline), None) => Some(baseline),
             (None, _) => None,
         }
+    }
+
+    /// Returns the proven minimum header visit count for a single-exit loop,
+    /// when inferred. Always `None` unless deterministic entry-to-exit execution is known.
+    pub(crate) fn loop_min_bound(&self, header: u64, scope: FactScope<'_>) -> Option<u32> {
+        let _ = scope;
+        let bound = self.bound_for(header)?;
+        self.loop_bounds
+            .get(&header)
+            .and_then(|entry| entry.min_bound)
+            .map(|min| min.min(bound))
     }
 
     /// Returns the bound for a loop in one caller context.
@@ -367,6 +380,7 @@ impl FlowFacts {
     }
 
     /// Resolved loop bounds keyed by header address, with provenance.
+    #[cfg(test)]
     pub(crate) fn loops(&self) -> impl Iterator<Item = (u64, u32, &str)> + '_ {
         self.loop_bounds
             .iter()
@@ -407,18 +421,21 @@ impl FlowFacts {
     #[allow(clippy::too_many_lines)]
     pub(crate) fn info(&self) -> CfgFlowFactsInfo {
         let mut loops: Vec<CfgLoopBoundInfo> = self
-            .loops()
-            .map(|(header, bound, source)| CfgLoopBoundInfo {
-                header: Addr::new(header),
-                bound,
+            .loop_bounds
+            .iter()
+            .map(|(header, entry)| CfgLoopBoundInfo {
+                header: Addr::new(*header),
+                bound: entry.bound,
+                min_bound: entry.min_bound,
                 context: Vec::new(),
                 context_sites: None,
-                source: source.to_owned(),
+                source: entry.source.clone(),
             })
             .collect();
         loops.extend(self.contextual_loops.iter().map(|entry| CfgLoopBoundInfo {
             header: Addr::new(entry.header),
             bound: entry.bound,
+            min_bound: None,
             context: entry.context_names.clone(),
             context_sites: context_sites_info(&entry.context),
             source: entry.source.clone(),
@@ -635,6 +652,7 @@ impl FlowFacts {
                 header,
                 LoopBound {
                     bound: fact.max,
+                    min_bound: None,
                     source: document.origin.clone(),
                 },
                 &document.origin,
@@ -839,6 +857,7 @@ impl FlowFacts {
         for entry in inferred {
             let candidate = LoopBound {
                 bound: entry.bound,
+                min_bound: entry.min_bound,
                 source: format!(
                     "inferred counted loop in {}: {}",
                     entry.function, entry.detail
@@ -850,7 +869,28 @@ impl FlowFacts {
                 .map(|bound| bound.bound)
                 .or(self.default_loop_bound);
             match existing {
-                Some(existing) if entry.bound <= existing => {}
+                Some(existing) if entry.bound <= existing => {
+                    if let Some(min_b) = entry.min_bound
+                        && let Some(existing_entry) = self.loop_bounds.get_mut(&entry.header)
+                        && existing_entry.min_bound.is_none()
+                    {
+                        existing_entry.min_bound = Some(min_b.min(existing_entry.bound));
+                    } else if let Some(min_b) = entry.min_bound
+                        && !self.loop_bounds.contains_key(&entry.header)
+                    {
+                        self.loop_bounds.insert(
+                            entry.header,
+                            LoopBound {
+                                bound: existing,
+                                min_bound: Some(min_b.min(existing)),
+                                source: format!(
+                                    "board-profile [wcet] + inferred min_bound in {}",
+                                    entry.function
+                                ),
+                            },
+                        );
+                    }
+                }
                 Some(existing) => {
                     self.warnings.push(format!(
                         "loop 0x{:x}: inferred bound {} exceeds configured bound {existing}; using the larger inferred bound ({})",
@@ -867,6 +907,35 @@ impl FlowFacts {
         }
         if applied > 0 && !self.source.contains("auto loop bounds") {
             self.source.push_str(" + auto loop bounds");
+        }
+        applied
+    }
+
+    /// Merges unreachable conditional branch facts proved by `value_ai`.
+    pub(crate) fn apply_inferred_branches(
+        &mut self,
+        inferred: impl IntoIterator<Item = crate::value_ai::InferredBranchFact>,
+    ) -> usize {
+        let mut applied = 0;
+        for entry in inferred {
+            let source = format!("value-ai: {}", entry.detail);
+            let before = self.branches.len();
+            self.insert_branch(BranchConstraint {
+                function: entry.function,
+                block: entry.block,
+                site: entry.site,
+                outcome: entry.outcome,
+                max_count: 0,
+                context: Vec::new(),
+                context_names: Vec::new(),
+                source,
+            });
+            if self.branches.len() > before {
+                applied += 1;
+            }
+        }
+        if applied > 0 && !self.source.contains("value-ai dead branches") {
+            self.source.push_str(" + value-ai dead branches");
         }
         applied
     }
@@ -3380,6 +3449,7 @@ bound = 7
             function: FunctionId::new("fn:0x1000"),
             header,
             bound,
+            min_bound: Some(bound),
             detail: format!("init=0 limit={bound} step=1"),
         }
     }
@@ -3526,6 +3596,7 @@ bound = 10
             0x100,
             LoopBound {
                 bound: 6,
+                min_bound: None,
                 source: "profile".to_owned(),
             },
         );

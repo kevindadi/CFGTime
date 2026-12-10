@@ -1660,6 +1660,7 @@ impl<'a> Analyzer<'a> {
                 | ValueSource::Copy(_)
                 | ValueSource::AddImmediate { .. }
                 | ValueSource::OrImmediate { .. }
+                | ValueSource::AndImmediate { .. }
                 | ValueSource::AddRegister { .. }
                 | ValueSource::IndexedLoad { .. }
                 | ValueSource::ShiftRegister { .. }
@@ -2966,6 +2967,24 @@ impl<'a> Analyzer<'a> {
     #[allow(clippy::too_many_lines)]
     fn build_output(mut self) -> Result<AnalysisOutput> {
         let mut program_cfg = self.build_program_cfg();
+        let mut explicit_roots = Vec::new();
+        if let Some(addr) = self.startup_address {
+            explicit_roots.push(addr);
+        }
+        if let Some(addr) = self.find_main_address() {
+            explicit_roots.push(addr);
+        }
+        for vector in &self.isr_vectors {
+            explicit_roots.push(self.image.canonical_address(vector.handler));
+        }
+        let board_for_ai = self.timing.as_ref().and_then(TimingCostModel::profile);
+        crate::value_ai::analyze_and_resolve_memory(
+            &mut program_cfg,
+            self.image,
+            &self.decoded_by_function,
+            board_for_ai,
+            &explicit_roots,
+        );
         if let Some(cache) = self
             .timing
             .as_ref()
@@ -3308,6 +3327,12 @@ impl<'a> Analyzer<'a> {
                     self.image.arch,
                 );
                 facts.apply_inferred_loops(inferred);
+                let dead_branches = crate::value_ai::infer_dead_branches(
+                    &program_cfg,
+                    self.image,
+                    &self.decoded_by_function,
+                );
+                facts.apply_inferred_branches(dead_branches);
             }
             let branch_prediction = self
                 .timing
@@ -3796,6 +3821,7 @@ fn collect_return_definitions(
                 true
             }
             ValueSource::AddRegister { .. }
+            | ValueSource::AndImmediate { .. }
             | ValueSource::IndexedLoad { .. }
             | ValueSource::ShiftRegister { .. } => false,
             _ => origin::resolve_definition_value(image, decoded, index).is_some_and(|value| {

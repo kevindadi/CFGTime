@@ -31,4 +31,5 @@ mod system_model;
 pub mod tdg;
 pub mod text_report;
 pub mod timing;
+pub mod value_ai;
 mod wcet;
