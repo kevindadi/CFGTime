@@ -1126,4 +1126,86 @@ mod tests {
             .expect("task poll function");
         assert_eq!(entry.id, poll.id);
     }
+
+    #[test]
+    fn extracts_rtic_priority_and_queue_capacity_from_symbols() {
+        let meta = super::parse_rtic_symbol_metadata("__rtic_internal_sensor_priority_12");
+        assert_eq!(meta.priority, Some(12));
+        let cap_meta = super::parse_rtic_symbol_metadata(
+            "heapless::spsc::Queue<u32, 16>::enqueue::__rtic_internal_worker_task",
+        );
+        assert_eq!(cap_meta.capacity, Some(16));
+    }
+}
+
+/// Extracted RTIC static task attributes recovered from ELF/DWARF symbols.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RticTaskMetadata {
+    /// Static hardware/software task priority when present in symbol names.
+    pub priority: Option<u32>,
+    /// Static message-queue capacity mapped to `configuration.task_place_capacity`.
+    pub capacity: Option<u32>,
+}
+
+/// Extracts RTIC task priority and capacity hints across all program functions.
+#[must_use]
+pub(crate) fn extract_rtic_task_metadata(
+    program: &crate::cfg::ProgramCfg,
+) -> BTreeMap<FunctionId, RticTaskMetadata> {
+    let mut out = BTreeMap::new();
+    for func in &program.functions {
+        let mut meta = RticTaskMetadata::default();
+        for name in std::iter::once(func.primary_name.as_str())
+            .chain(func.demangled_name.as_deref())
+            .chain(func.symbols.iter().map(String::as_str))
+        {
+            let parsed = parse_rtic_symbol_metadata(name);
+            if meta.priority.is_none() {
+                meta.priority = parsed.priority;
+            }
+            if let Some(cap) = parsed.capacity {
+                meta.capacity = Some(meta.capacity.map_or(cap, |cur| cur.max(cap)));
+            }
+        }
+        if meta.priority.is_some() || meta.capacity.is_some() {
+            out.insert(func.id.clone(), meta);
+        }
+    }
+    out
+}
+
+fn parse_rtic_symbol_metadata(raw: &str) -> RticTaskMetadata {
+    let norm = rules::normalize_crate_hashes(raw);
+    let lower = norm.to_ascii_lowercase();
+    let is_rtic = lower.contains("rtic");
+    if !is_rtic {
+        return RticTaskMetadata::default();
+    }
+    let priority = parse_trailing_u32(&lower, "_priority_")
+        .or_else(|| parse_trailing_u32(&lower, "::priority_"))
+        .or_else(|| parse_trailing_u32(&lower, "priority="));
+    let capacity = parse_queue_const_generic(&norm)
+        .or_else(|| parse_trailing_u32(&lower, "_capacity_"))
+        .or_else(|| parse_trailing_u32(&lower, "capacity="));
+    RticTaskMetadata { priority, capacity }
+}
+
+fn parse_trailing_u32(text: &str, marker: &str) -> Option<u32> {
+    let pos = text.find(marker)?;
+    let rest = &text[pos + marker.len()..];
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    if digits.is_empty() {
+        None
+    } else {
+        digits.parse::<u32>().ok()
+    }
+}
+
+fn parse_queue_const_generic(text: &str) -> Option<u32> {
+    let queue_pos = text.find("Queue<")?;
+    let slice = &text[queue_pos + "Queue<".len()..];
+    let close = slice.find('>')?;
+    let inner = &slice[..close];
+    let last_arg = inner.rsplit(',').next()?.trim();
+    last_arg.parse::<u32>().ok().filter(|&n| n > 0)
 }

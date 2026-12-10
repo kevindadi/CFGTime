@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cfgtime_schema::FunctionId;
 use serde_json::{Map, Value, json};
 
 use crate::analysis::is_timing_model_certifiable;
@@ -60,6 +61,9 @@ pub struct TdgExportOptions {
     pub time_unit: Option<TimeUnit>,
     /// Optional human-readable artifact label recorded in `wcet_artifact`.
     pub artifact_label: Option<String>,
+    /// Expand multi-state `async` / Embassy `Future::poll` tasks into sequential
+    /// non-preemptible TDG step nodes (`<task>__step_<N>`).
+    pub expand_async_steps: bool,
 }
 
 /// Resolves the effective core clock frequency in Hz from `program.timing`, if
@@ -465,11 +469,29 @@ pub fn export_tdg_json(
     let num_cpus = program.multicore.as_ref().map_or(1_u32, |m| m.cores.max(1));
     let default_core = program.multicore.as_ref().map_or(0_u32, |m| m.core_id);
 
+    let rtic_meta = crate::runtime::extract_rtic_task_metadata(program);
+    let task_place_capacity = rtic_meta
+        .values()
+        .filter_map(|meta| meta.capacity)
+        .max()
+        .unwrap_or(1)
+        .max(1);
+    let async_by_fn: BTreeMap<&FunctionId, &crate::cfg::CfgAsyncPollFunction> = program
+        .async_poll
+        .as_ref()
+        .map_or_else(BTreeMap::new, |info| {
+            info.functions.iter().map(|f| (&f.function, f)).collect()
+        });
+
     let mut used_ids = BTreeSet::new();
     let mut resources_by_id: BTreeMap<String, LockResourceSpec> = BTreeMap::new();
     let mut nodes = Vec::with_capacity(roots.len());
     let mut task_ids_in_order = Vec::with_capacity(roots.len());
     let mut root_id_by_selector: BTreeMap<String, String> = BTreeMap::new();
+    let mut root_exit_by_selector: BTreeMap<String, String> = BTreeMap::new();
+    let mut expanded_edges: Vec<Value> = Vec::new();
+    let mut expanded_has_incoming = BTreeSet::new();
+    let mut expanded_has_outgoing = BTreeSet::new();
     let mut periodic_specs = Vec::new();
 
     for (idx, root) in roots.iter().enumerate() {
@@ -485,23 +507,6 @@ pub fn export_tdg_json(
             .or(function.demangled_name.as_deref())
             .unwrap_or(&function.primary_name);
         let task_id = assign_unique_task_id(candidate_name, &mut used_ids);
-        task_ids_in_order.push(task_id.clone());
-
-        root_id_by_selector.insert(task_id.clone(), task_id.clone());
-        root_id_by_selector.insert(function.id.as_str().to_owned(), task_id.clone());
-        root_id_by_selector.insert(function.primary_name.clone(), task_id.clone());
-        root_id_by_selector.insert(
-            normalize_crate_hashes(&function.primary_name),
-            task_id.clone(),
-        );
-        if let Some(name) = root.name.as_deref() {
-            root_id_by_selector.insert(name.to_owned(), task_id.clone());
-            root_id_by_selector.insert(normalize_crate_hashes(name), task_id.clone());
-        }
-        if let Some(demangled) = function.demangled_name.as_deref() {
-            root_id_by_selector.insert(demangled.to_owned(), task_id.clone());
-            root_id_by_selector.insert(normalize_crate_hashes(demangled), task_id.clone());
-        }
 
         let sys_task = system.and_then(|s| find_system_task(s.tasks(), function, root, program));
         let profile = slice_function_by_locks(program, function);
@@ -515,6 +520,7 @@ pub fn export_tdg_json(
 
         let priority = sys_task
             .and_then(SystemTaskProfile::priority)
+            .or_else(|| rtic_meta.get(&function.id).and_then(|m| m.priority))
             .unwrap_or_else(|| {
                 let base = if root.kind == CfgRootKind::Isr {
                     150_u32
@@ -523,26 +529,76 @@ pub fn export_tdg_json(
                 };
                 base.saturating_sub(u32::try_from(idx).unwrap_or(0))
             });
-        let lock_ids: Vec<String> = profile.locks.iter().map(|spec| spec.id.clone()).collect();
 
-        let mut node_obj = Map::new();
-        node_obj.insert("id".to_owned(), json!(task_id));
-        node_obj.insert("type".to_owned(), json!("task"));
-        node_obj.insert("core".to_owned(), json!(default_core));
-        node_obj.insert("priority".to_owned(), json!(priority));
-        if let Some(deadline_ns) = sys_task.and_then(SystemTaskProfile::deadline_ns) {
-            let deadline = quantize_ns_value(deadline_ns, freq_hz, unit, false)?;
-            node_obj.insert("deadline".to_owned(), json!(deadline));
-        }
-        node_obj.insert("locks".to_owned(), json!(lock_ids));
-        node_obj.insert("time".to_owned(), Value::Array(time_values));
-        node_obj.insert("wcet_kind".to_owned(), json!(wcet_kind));
-        node_obj.insert("wcet_method".to_owned(), json!(wcet_method));
-        node_obj.insert(
-            "wcet_artifact".to_owned(),
-            json!(format_artifact_ref(options, function)),
+        let expanded = options
+            .expand_async_steps
+            .then(|| {
+                async_by_fn.get(&function.id).copied().and_then(|poll_fn| {
+                    try_build_async_step_nodes(
+                        poll_fn,
+                        function,
+                        &task_id,
+                        default_core,
+                        priority,
+                        sys_task,
+                        &wcet_method,
+                        options,
+                        freq_hz,
+                        unit,
+                    )
+                })
+            })
+            .flatten()
+            .transpose()?;
+
+        let (entry_node_id, exit_node_id) = if let Some(exp) = expanded {
+            for sid in &exp.step_ids {
+                task_ids_in_order.push(sid.clone());
+            }
+            nodes.extend(exp.nodes);
+            for (src, dst, label) in exp.edges {
+                expanded_has_outgoing.insert(src.clone());
+                expanded_has_incoming.insert(dst.clone());
+                expanded_edges.push(json!({
+                    "source": src,
+                    "target": dst,
+                    "label": label,
+                }));
+            }
+            (exp.first_id, exp.last_id)
+        } else {
+            task_ids_in_order.push(task_id.clone());
+            let lock_ids: Vec<String> = profile.locks.iter().map(|spec| spec.id.clone()).collect();
+            let mut node_obj = Map::new();
+            node_obj.insert("id".to_owned(), json!(task_id));
+            node_obj.insert("type".to_owned(), json!("task"));
+            node_obj.insert("core".to_owned(), json!(default_core));
+            node_obj.insert("priority".to_owned(), json!(priority));
+            if let Some(deadline_ns) = sys_task.and_then(SystemTaskProfile::deadline_ns) {
+                let deadline = quantize_ns_value(deadline_ns, freq_hz, unit, false)?;
+                node_obj.insert("deadline".to_owned(), json!(deadline));
+            }
+            node_obj.insert("locks".to_owned(), json!(lock_ids));
+            node_obj.insert("time".to_owned(), Value::Array(time_values));
+            node_obj.insert("wcet_kind".to_owned(), json!(wcet_kind));
+            node_obj.insert("wcet_method".to_owned(), json!(wcet_method));
+            node_obj.insert(
+                "wcet_artifact".to_owned(),
+                json!(format_artifact_ref(options, function)),
+            );
+            nodes.push(Value::Object(node_obj));
+            (task_id.clone(), task_id.clone())
+        };
+
+        register_root_selectors(
+            &mut root_id_by_selector,
+            &mut root_exit_by_selector,
+            function,
+            root,
+            &task_id,
+            &entry_node_id,
+            &exit_node_id,
         );
-        nodes.push(Value::Object(node_obj));
 
         if let Some(period_ns) = sys_task.and_then(SystemTaskProfile::period_ns) {
             let period = quantize_ns_value(period_ns, freq_hz, unit, false)?.max(1);
@@ -557,7 +613,7 @@ pub fn export_tdg_json(
                 .transpose()?
                 .unwrap_or(0);
             periodic_specs.push(json!({
-                "task": task_id,
+                "task": entry_node_id,
                 "period": period,
                 "offset": offset,
                 "jitter": jitter,
@@ -565,17 +621,25 @@ pub fn export_tdg_json(
         }
     }
 
-    let mut edges = Vec::new();
-    let mut has_incoming = BTreeSet::new();
-    let mut has_outgoing = BTreeSet::new();
+    let mut edges = expanded_edges;
+    let mut has_incoming = expanded_has_incoming;
+    let mut has_outgoing = expanded_has_outgoing;
+    let mut seen_edges: BTreeSet<(String, String)> = edges
+        .iter()
+        .filter_map(|e| {
+            Some((
+                e.get("source")?.as_str()?.to_owned(),
+                e.get("target")?.as_str()?.to_owned(),
+            ))
+        })
+        .collect();
     if let Some(sys) = system {
-        let mut seen_edges = BTreeSet::new();
         for link in sys.links() {
             let from_key = normalize_crate_hashes(link.from());
             let to_key = normalize_crate_hashes(link.to());
-            let Some(src) = root_id_by_selector
+            let Some(src) = root_exit_by_selector
                 .get(link.from())
-                .or_else(|| root_id_by_selector.get(&from_key))
+                .or_else(|| root_exit_by_selector.get(&from_key))
             else {
                 continue;
             };
@@ -596,6 +660,15 @@ pub fn export_tdg_json(
             }
         }
     }
+    append_spawn_precedence_edges(
+        program,
+        &root_exit_by_selector,
+        &root_id_by_selector,
+        &mut seen_edges,
+        &mut has_incoming,
+        &mut has_outgoing,
+        &mut edges,
+    );
 
     let start: Vec<String> = task_ids_in_order
         .iter()
@@ -625,7 +698,7 @@ pub fn export_tdg_json(
     let mut config = Map::new();
     config.insert("num_cpus".to_owned(), json!(num_cpus));
     config.insert("cores_per_cpu".to_owned(), json!(1));
-    config.insert("task_place_capacity".to_owned(), json!(1));
+    config.insert("task_place_capacity".to_owned(), json!(task_place_capacity));
     config.insert(
         "policy".to_owned(),
         json!(ptpn_policy_name(
@@ -657,6 +730,171 @@ pub fn export_tdg_json(
 
 // Helper trait alias avoidance via direct inherent call in export_tdg_json:
 use crate::board_profile::SystemProfile as SystemProfileAlias;
+
+struct ExpandedAsyncTask {
+    step_ids: Vec<String>,
+    first_id: String,
+    last_id: String,
+    nodes: Vec<Value>,
+    edges: Vec<(String, String, String)>,
+}
+
+fn register_root_selectors(
+    entry_map: &mut BTreeMap<String, String>,
+    exit_map: &mut BTreeMap<String, String>,
+    function: &CfgFunction,
+    root: &CfgWcetRoot,
+    task_id: &str,
+    entry_id: &str,
+    exit_id: &str,
+) {
+    let mut keys = vec![
+        task_id.to_owned(),
+        function.id.as_str().to_owned(),
+        function.primary_name.clone(),
+        normalize_crate_hashes(&function.primary_name),
+    ];
+    if let Some(name) = root.name.as_deref() {
+        keys.push(name.to_owned());
+        keys.push(normalize_crate_hashes(name));
+    }
+    if let Some(demangled) = function.demangled_name.as_deref() {
+        keys.push(demangled.to_owned());
+        keys.push(normalize_crate_hashes(demangled));
+    }
+    for key in keys {
+        entry_map.insert(key.clone(), entry_id.to_owned());
+        exit_map.insert(key, exit_id.to_owned());
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn try_build_async_step_nodes(
+    poll_fn: &crate::cfg::CfgAsyncPollFunction,
+    function: &CfgFunction,
+    task_id: &str,
+    default_core: u32,
+    priority: u32,
+    sys_task: Option<&SystemTaskProfile>,
+    wcet_method: &str,
+    options: &TdgExportOptions,
+    freq_hz: Option<u64>,
+    unit: TimeUnit,
+) -> Option<Result<ExpandedAsyncTask, String>> {
+    let active_steps: Vec<&crate::cfg::CfgAsyncPollStep> = poll_fn
+        .steps
+        .iter()
+        .filter(|step| !step.is_panic_arm)
+        .collect();
+    if active_steps.len() < 2 {
+        return None;
+    }
+
+    let mut step_ids = Vec::with_capacity(active_steps.len());
+    let mut nodes = Vec::with_capacity(active_steps.len());
+    let deadline = match sys_task.and_then(SystemTaskProfile::deadline_ns) {
+        Some(ns) => match quantize_ns_value(ns, freq_hz, unit, false) {
+            Ok(v) => Some(v),
+            Err(err) => return Some(Err(err)),
+        },
+        None => None,
+    };
+
+    for step in &active_steps {
+        let step_id = format!("{task_id}__step_{}", step.step_index);
+        step_ids.push(step_id.clone());
+        let (wcet_kind, time_values) = match (step.bcet_cycles, step.wcet_cycles) {
+            (Some(lo), Some(hi)) if lo.is_finite() && hi.is_finite() => {
+                match quantize_interval(lo, hi, freq_hz, unit) {
+                    Ok((qmin, qmax)) => ("model", vec![json!([qmin, qmax, false])]),
+                    Err(err) => return Some(Err(err)),
+                }
+            }
+            _ => ("pending", Vec::new()),
+        };
+        let mut obj = Map::new();
+        obj.insert("id".to_owned(), json!(step_id));
+        obj.insert("type".to_owned(), json!("task"));
+        obj.insert("core".to_owned(), json!(default_core));
+        obj.insert("priority".to_owned(), json!(priority));
+        obj.insert("preemptible".to_owned(), json!(false));
+        if let Some(d) = deadline {
+            obj.insert("deadline".to_owned(), json!(d));
+        }
+        obj.insert("locks".to_owned(), json!(Vec::<String>::new()));
+        obj.insert("time".to_owned(), Value::Array(time_values));
+        obj.insert("wcet_kind".to_owned(), json!(wcet_kind));
+        obj.insert("wcet_method".to_owned(), json!(wcet_method));
+        obj.insert(
+            "wcet_artifact".to_owned(),
+            json!(format!(
+                "{}#step_{}",
+                format_artifact_ref(options, function),
+                step.step_index
+            )),
+        );
+        nodes.push(Value::Object(obj));
+    }
+
+    let mut edges = Vec::with_capacity(active_steps.len().saturating_sub(1));
+    for idx in 0..active_steps.len().saturating_sub(1) {
+        let has_timer = active_steps[idx].callees.iter().any(|callee| {
+            let lower = callee.to_ascii_lowercase();
+            lower.contains("timer::after") || lower.contains("embassy_time")
+        });
+        let label = if has_timer { "[1, 1]" } else { "1" };
+        edges.push((
+            step_ids[idx].clone(),
+            step_ids[idx + 1].clone(),
+            label.to_owned(),
+        ));
+    }
+
+    let first_id = step_ids[0].clone();
+    let last_id = step_ids[step_ids.len() - 1].clone();
+    Some(Ok(ExpandedAsyncTask {
+        step_ids,
+        first_id,
+        last_id,
+        nodes,
+        edges,
+    }))
+}
+
+fn append_spawn_precedence_edges(
+    program: &ProgramCfg,
+    root_exit_by_selector: &BTreeMap<String, String>,
+    root_id_by_selector: &BTreeMap<String, String>,
+    seen_edges: &mut BTreeSet<(String, String)>,
+    has_incoming: &mut BTreeSet<String>,
+    has_outgoing: &mut BTreeSet<String>,
+    edges: &mut Vec<Value>,
+) {
+    for site in &program.concurrency {
+        let crate::cfg::CfgConcurrencyKind::Spawn {
+            entry: Some(target),
+            ..
+        } = &site.operation
+        else {
+            continue;
+        };
+        let Some(src) = root_exit_by_selector.get(site.function.as_str()) else {
+            continue;
+        };
+        let Some(dst) = root_id_by_selector.get(target.as_str()) else {
+            continue;
+        };
+        if src != dst && seen_edges.insert((src.clone(), dst.clone())) {
+            has_outgoing.insert(src.clone());
+            has_incoming.insert(dst.clone());
+            edges.push(json!({
+                "source": src,
+                "target": dst,
+                "label": "1",
+            }));
+        }
+    }
+}
 
 fn resolve_template_task<'a>(
     program: &'a ProgramCfg,
@@ -1070,6 +1308,7 @@ mod tests {
             &TdgExportOptions {
                 time_unit: Some(TimeUnit::Cycles),
                 artifact_label: None,
+                expand_async_steps: false,
             },
         )
         .expect("model TDG export should succeed");
@@ -1117,6 +1356,7 @@ mod tests {
             &TdgExportOptions {
                 time_unit: Some(TimeUnit::Ns),
                 artifact_label: Some("fw.elf".to_owned()),
+                expand_async_steps: false,
             },
         )
         .expect("populate should succeed");

@@ -84,6 +84,11 @@ struct Cli {
     #[arg(long, value_name = "PATH")]
     populate_tdg: Option<PathBuf>,
 
+    /// Expand multi-state `async fn` / Embassy `Future::poll` machines into
+    /// sequential per-step TDG task nodes when exporting or verifying TDG JSON.
+    #[arg(long)]
+    expand_async_steps: bool,
+
     /// Run end-to-end `CFGTime -> TDG -> PrioritizedTPN` schedulability and
     /// response-time verification and print an attributed verification report.
     #[arg(long)]
@@ -603,6 +608,7 @@ fn build_tdg_json_for_cli(
     let tdg_options = TdgExportOptions {
         time_unit: cli.time_unit.map(Into::into),
         artifact_label,
+        expand_async_steps: cli.expand_async_steps,
     };
     if let Some(template_path) = cli.populate_tdg.as_deref() {
         let template_json = std::fs::read_to_string(template_path)
