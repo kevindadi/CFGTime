@@ -349,9 +349,12 @@ missing metadata falls back to the existing bounded heuristics.
 
 ## JSON document
 
-`cfg_schema_version` is `2.47`.
+`cfg_schema_version` is `2.48`.
 Every document contains image metadata, diagnostics, and the selected
-functions. Version 2.47 adds `CfgMemoryResolution::Stack` (`"stack"`),
+functions. Version 2.48 adds Physical Memory Attribute (PMA) `cacheable`/`mmio`
+region handling (`instructions[].memory_accesses[].cacheable`,
+`data_cache.non_cacheable_memory_accesses`) and top-level `crpd` (ECB/UCB
+Cache-Related Preemption Delay recovery costs). Version 2.47 adds `CfgMemoryResolution::Stack` (`"stack"`),
 `min_bound` on `wcet.flow_facts.loops[]`, and `value-ai` dead-branch
 constraints (`max_count = 0` in `wcet.flow_facts.branches[]`). Version 2.46 adds `bcet_cycles` and `bcet_time_ns` (sound best-case
 execution-time lower bounds) to per-function `wcet` and top-level
@@ -436,7 +439,7 @@ global data.
 
 ```json
 {
-  "cfg_schema_version": "2.47",
+  "cfg_schema_version": "2.48",
   "image": { "arch": "riscv32", "...": "..." },
   "timing": { "models": [], "frequency_domains": [] },
   "wcet": {
@@ -796,7 +799,8 @@ inlined Rust functions. It is independent of `--no-cfg-instructions`. See
 | `image` | architecture, entry, ELF type and available metadata |
 | `timing` | timing models and frequency domains used by block costs |
 | `cache` | instruction-cache model parameters, analysis counts, line-split first-miss regions and caveats |
-| `data_cache` | data-cache model parameters, access coverage, analysis counts, line-split first-miss regions and caveats |
+| `data_cache` | data-cache model parameters, access coverage (`non_cacheable_memory_accesses` when non-zero), analysis counts, line-split first-miss regions and caveats |
+| `crpd` | Cache-Related Preemption Delay (`ecb-ucb-set-intersection`), per-root I-Cache/D-Cache ECB/UCB counts, self UCB refill bounds and pairwise `max_recovery_cost_cycles` |
 | `branch_prediction` | branch-prediction model parameters, branch counts and caveats |
 | `branch_target_buffer` | BTB geometry, miss penalty, transfer/function coverage and caveats |
 | `return_address_stack` | RAS geometry, miss penalty, return/function coverage and caveats |
@@ -835,11 +839,15 @@ Every instruction with a decoded data-memory access carries a
 `memory_accesses` array, including implicit `push`/`pop` stack traffic. Each
 entry has a `kind` (`read`, `write` or
 `read-write`), an optional resolved `address`, a byte `width`, a `resolution`
-(`direct`, `register` or `unresolved`), and the original `base`, `index` and
-`disp`. Stack, indexed and register-dependent addresses remain
-`unresolved`; they are counted but excluded from data-cache miss penalties and
-state propagation, so modeled hits are optimistic. All resolved addresses are
-treated as cacheable; per-region cacheability attributes are not modeled.
+(`direct`, `register`, `stack` or `unresolved`), an optional `cacheable` boolean
+(set to `false` when overlapping a board `[[memory]]` region configured with
+`mmio = true`, `kind = "peripheral"`, or `cacheable = false`, omitted otherwise),
+and the original `base`, `index` and
+`disp`. Non-cacheable and MMIO accesses bypass D-Cache line allocation and miss
+penalties while retaining `data_memory` bus wait states. Stack, indexed and
+register-dependent addresses that remain
+`unresolved` are counted but excluded from data-cache miss penalties and
+state propagation, so modeled hits are optimistic.
 
 When a branch-prediction profile is active, each modeled conditional-branch
 block carries a `branch_prediction` object with the branch `site`, minimum and
@@ -1224,3 +1232,13 @@ Graph (TDG) JSON directly from analyzed Rust `no_std` ELFs:
 - `--time-unit <cycles|ns|us|ms>`: selects the integer output time unit
   (defaults to `ns` when core clock frequency is known, or `cycles`
   otherwise).
+- `--verify-system`: exports or populates the TDG model, invokes `PrioritizedTPN`
+  (`ptpn check` and `ptpn analyze --export-metrics`), passes the computed
+  `CRPD` `max_recovery_cost_cycles` (quantized to `--time-unit`) via
+  `--recovery-cost`, and emits an attributed verification report (`--format json`
+  or `--format text`) mapping witness steps and tasks back to ELF symbols,
+  addresses, lock names, and DWARF `file:line` source locations.
+- `--ptpn-bin <PATH>`: explicit path to the `PrioritizedTPN` `ptpn` binary
+  (requires `--verify-system`; defaults to `PTPN_BIN` env var or `PATH`).
+- `--recovery-cost <N>`: explicit `--recovery-cost` override in `--time-unit`
+  (requires `--verify-system`).
