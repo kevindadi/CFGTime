@@ -497,3 +497,9 @@ The next steps tighten them:
    plus arbitration-aware resource places;
 5. add the system bounds to the safe gate only after the model and solver are
    validated.
+
+For the full multi-phase implementation plan bridging CFGTime's binary timing
+analysis into the [PrioritizedTPN](https://github.com/kevindadi/PrioritizedTPN)
+(`ptpn`) symbolic P-TPN verification and multicore allocation engine via
+certified TDG JSON (including `2*k + 1` lock-segment `[BCET, WCET]` slicing and
+CRPD extraction), see [roadmap.md](roadmap.md).

@@ -4,7 +4,11 @@ This document records the intended analysis architecture. It separates what is
 implemented today from the planned multicore and precision work;
 `--list-passes` is the authoritative status report for a build/profile. The
 OTAWA capability roadmap and confirmed scope exclusions are in
-[otawa-parity.md](otawa-parity.md).
+[otawa-parity.md](otawa-parity.md), and the detailed next-generation
+implementation plan (binary value/cache/pipeline abstract interpretation for
+Rust `#![no_std]` plus certified TDG JSON integration with
+[PrioritizedTPN](https://github.com/kevindadi/PrioritizedTPN)) is in
+[roadmap.md](roadmap.md).
 
 ## Goals
 
