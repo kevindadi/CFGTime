@@ -349,9 +349,11 @@ missing metadata falls back to the existing bounded heuristics.
 
 ## JSON document
 
-`cfg_schema_version` is `2.46`.
+`cfg_schema_version` is `2.47`.
 Every document contains image metadata, diagnostics, and the selected
-functions. Version 2.46 adds `bcet_cycles` and `bcet_time_ns` (sound best-case
+functions. Version 2.47 adds `CfgMemoryResolution::Stack` (`"stack"`),
+`min_bound` on `wcet.flow_facts.loops[]`, and `value-ai` dead-branch
+constraints (`max_count = 0` in `wcet.flow_facts.branches[]`). Version 2.46 adds `bcet_cycles` and `bcet_time_ns` (sound best-case
 execution-time lower bounds) to per-function `wcet` and top-level
 `wcet.roots[]` summaries to pair directly with `PrioritizedTPN` TDG intervals.
 Version 2.45 adds the specific loop `iteration` field to
@@ -434,7 +436,7 @@ global data.
 
 ```json
 {
-  "cfg_schema_version": "2.46",
+  "cfg_schema_version": "2.47",
   "image": { "arch": "riscv32", "...": "..." },
   "timing": { "models": [], "frequency_domains": [] },
   "wcet": {
@@ -445,7 +447,7 @@ global data.
       "default_loop_bound": 4,
       "bound_nonterminating_loops": true,
       "loops": [
-        { "header": "0x800013e", "bound": 7, "source": "loops.ff" },
+        { "header": "0x800013e", "bound": 7, "min_bound": 7, "source": "loops.ff" },
         { "header": "0x80000d8", "bound": 2, "context": ["main"],
           "source": "context.ffx" }
       ],
