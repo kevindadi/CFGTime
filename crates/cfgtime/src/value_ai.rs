@@ -28,7 +28,8 @@ use crate::flow_facts::BranchOutcome;
 use crate::loader::{ArchKind, Image};
 
 const MAX_PRE_WIDEN_VISITS: u32 = 4;
-const MAX_VISITS_PER_BLOCK: u32 = 16;
+const MAX_VISITS_PER_BLOCK: u32 = 24;
+const NARROWING_ROUNDS: usize = 2;
 const MAX_AI_STACK_SLOTS: usize = 128;
 
 /// Unsigned strided interval modulo `2^w`: `v in [min, max]` with
@@ -109,17 +110,99 @@ impl StridedInterval {
     /// Bounded widening operator guaranteeing termination on loops.
     #[must_use]
     pub fn widen(self, next: Self) -> Self {
+        self.widen_with_thresholds(next, &[])
+    }
+
+    /// Threshold-guided widening: snaps expanding upper/lower bounds to the
+    /// nearest threshold in `thresholds` (sorted ascending) before escalating
+    /// to `Top`, keeping loop induction variables bounded when compared against
+    /// constants.
+    #[must_use]
+    pub fn widen_with_thresholds(self, next: Self, thresholds: &[u64]) -> Self {
         let joined = self.join(next);
         if joined == self {
             return self;
         }
         match (self.bounds(), joined.bounds()) {
-            (Some((old_min, old_max, _)), Some((new_min, new_max, _)))
-                if new_min >= old_min && new_max <= old_max =>
-            {
-                joined
+            (Some((old_min, old_max, _)), Some((new_min, new_max, new_stride))) => {
+                if new_min >= old_min && new_max <= old_max {
+                    return joined;
+                }
+                let hi = if new_max > old_max {
+                    let Some(&snap) = thresholds.iter().find(|&&t| t >= new_max) else {
+                        return Self::Top;
+                    };
+                    snap
+                } else {
+                    new_max
+                };
+                let lo = if new_min < old_min {
+                    thresholds
+                        .iter()
+                        .rev()
+                        .copied()
+                        .find(|&t| t <= new_min)
+                        .unwrap_or(0)
+                } else {
+                    new_min
+                };
+                let stride = if new_stride > 1 && (hi - lo).is_multiple_of(new_stride) {
+                    new_stride
+                } else {
+                    1
+                };
+                Self::from_bounds(lo, hi, stride)
             }
             _ => Self::Top,
+        }
+    }
+
+    /// Sound over-approximation of set intersection (`self ∩ other`).
+    #[must_use]
+    pub fn intersect(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Bottom, _) | (_, Self::Bottom) => Self::Bottom,
+            (Self::Top, x) | (x, Self::Top) => x,
+            (Self::Const(a), Self::Const(b)) => {
+                if a == b {
+                    Self::Const(a)
+                } else {
+                    Self::Bottom
+                }
+            }
+            (Self::Const(c), other) | (other, Self::Const(c)) => {
+                let Some((min, max, stride)) = other.bounds() else {
+                    return Self::Bottom;
+                };
+                if c >= min && c <= max && (stride <= 1 || (c - min).is_multiple_of(stride)) {
+                    Self::Const(c)
+                } else {
+                    Self::Bottom
+                }
+            }
+            (a, b) => {
+                let (Some((a_min, a_max, _)), Some((b_min, b_max, _))) = (a.bounds(), b.bounds())
+                else {
+                    return Self::Bottom;
+                };
+                let lo = a_min.max(b_min);
+                let hi = a_max.min(b_max);
+                if lo > hi {
+                    Self::Bottom
+                } else {
+                    Self::from_bounds(lo, hi, 1)
+                }
+            }
+        }
+    }
+
+    /// Sound narrowing operator applied after widening reaches a post-fixpoint.
+    #[must_use]
+    pub fn narrow(self, refined: Self) -> Self {
+        match (self, refined) {
+            (_, Self::Bottom) => Self::Bottom,
+            (Self::Top, x) | (x, Self::Top) => x,
+            (a, b) => a.intersect(b),
         }
     }
 
@@ -379,11 +462,29 @@ impl AbstractValue {
     /// Loop-safe widening.
     #[must_use]
     pub fn widen(self, next: Self) -> Self {
+        self.widen_with_thresholds(next, &[])
+    }
+
+    /// Threshold-guided widening for absolute intervals.
+    #[must_use]
+    pub fn widen_with_thresholds(self, next: Self, thresholds: &[u64]) -> Self {
         match (self, next) {
             (Self::Bottom, x) | (x, Self::Bottom) => x,
-            (Self::Absolute(a), Self::Absolute(b)) => Self::Absolute(a.widen(b)),
+            (Self::Absolute(a), Self::Absolute(b)) => {
+                Self::Absolute(a.widen_with_thresholds(b, thresholds))
+            }
             (Self::StackRelative(a), Self::StackRelative(b)) => Self::StackRelative(a.widen(b)),
             _ => Self::Top,
+        }
+    }
+
+    /// Sound narrowing after widening converges.
+    #[must_use]
+    pub fn narrow(self, refined: Self) -> Self {
+        match (self, refined) {
+            (Self::Top, x) => x,
+            (Self::Absolute(a), Self::Absolute(b)) => Self::Absolute(a.narrow(b)),
+            (a, _) => a,
         }
     }
 
@@ -398,6 +499,8 @@ impl AbstractValue {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct CmpSnapshot {
+    left_reg: Option<RegId>,
+    right_reg: Option<RegId>,
     left: AbstractValue,
     right: AbstractValue,
     eq_ne_only: bool,
@@ -493,6 +596,16 @@ impl AbstractState {
 
         let last_cmp = match (self.last_cmp, other.last_cmp) {
             (Some(a), Some(b)) => Some(CmpSnapshot {
+                left_reg: if a.left_reg == b.left_reg {
+                    a.left_reg
+                } else {
+                    None
+                },
+                right_reg: if a.right_reg == b.right_reg {
+                    a.right_reg
+                } else {
+                    None
+                },
                 left: a.left.join(b.left),
                 right: a.right.join(b.right),
                 eq_ne_only: a.eq_ne_only || b.eq_ne_only,
@@ -507,13 +620,13 @@ impl AbstractState {
         }
     }
 
-    fn widen(&self, next: &Self, arch: ArchKind) -> Self {
+    fn widen_with_thresholds(&self, next: &Self, arch: ArchKind, thresholds: &[u64]) -> Self {
         let mut regs = BTreeMap::new();
         let all_keys: BTreeSet<u16> = self.regs.keys().chain(next.regs.keys()).copied().collect();
         for key in all_keys {
             let a = self.reg(arch, RegId(key));
             let b = next.reg(arch, RegId(key));
-            let widened = a.widen(b);
+            let widened = a.widen_with_thresholds(b, thresholds);
             if widened != AbstractValue::Top {
                 regs.insert(key, widened);
             }
@@ -522,7 +635,7 @@ impl AbstractState {
         let mut stack_slots = BTreeMap::new();
         for (slot, val_a) in &self.stack_slots {
             if let Some(val_b) = next.stack_slots.get(slot) {
-                let widened = val_a.widen(*val_b);
+                let widened = val_a.widen_with_thresholds(*val_b, thresholds);
                 if widened != AbstractValue::Top {
                     stack_slots.insert(*slot, widened);
                 }
@@ -539,6 +652,29 @@ impl AbstractState {
             regs,
             stack_slots,
             last_cmp,
+        }
+    }
+
+    fn narrow(&self, refined: &Self, arch: ArchKind) -> Self {
+        let mut regs = BTreeMap::new();
+        let all_keys: BTreeSet<u16> = self
+            .regs
+            .keys()
+            .chain(refined.regs.keys())
+            .copied()
+            .collect();
+        for key in all_keys {
+            let a = self.reg(arch, RegId(key));
+            let b = refined.reg(arch, RegId(key));
+            let narrowed = a.narrow(b);
+            if narrowed != AbstractValue::Top {
+                regs.insert(key, narrowed);
+            }
+        }
+        Self {
+            regs,
+            stack_slots: self.stack_slots.clone(),
+            last_cmp: self.last_cmp,
         }
     }
 }
@@ -898,12 +1034,16 @@ fn transfer_instruction(
     // Track compare / flag state.
     if let Some((reg, imm)) = insn.compare {
         state.last_cmp = Some(CmpSnapshot {
+            left_reg: Some(normalize_register(arch, reg)),
+            right_reg: None,
             left: state.reg(arch, reg),
             right: AbstractValue::Absolute(StridedInterval::Const(imm & mask_for_bits(bits))),
             eq_ne_only: false,
         });
     } else if let Some((lhs, rhs)) = insn.compare_registers {
         state.last_cmp = Some(CmpSnapshot {
+            left_reg: Some(normalize_register(arch, lhs)),
+            right_reg: Some(normalize_register(arch, rhs)),
             left: state.reg(arch, lhs),
             right: state.reg(arch, rhs),
             eq_ne_only: false,
@@ -911,6 +1051,8 @@ fn transfer_instruction(
     } else if modifies_flags(arch, insn) {
         if let Some(dest) = effect_dest {
             state.last_cmp = Some(CmpSnapshot {
+                left_reg: Some(dest),
+                right_reg: None,
                 left: state.reg(arch, dest),
                 right: AbstractValue::Absolute(StridedInterval::Const(0)),
                 eq_ne_only: true,
@@ -1015,6 +1157,232 @@ fn modifies_flags(arch: ArchKind, insn: &DecodedInsn) -> bool {
         || (arch == ArchKind::Aarch64 && matches!(insn.mnemonic.as_str(), "adds" | "subs" | "ands"))
 }
 
+fn collect_function_thresholds(decoded: &[DecodedInsn], bits: u8) -> Vec<u64> {
+    let bitmask = mask_for_bits(bits);
+    let mut set = BTreeSet::from([0_u64, 1]);
+    let mut add = |v: u64| {
+        let masked = v & bitmask;
+        set.insert(masked);
+        set.insert(masked.saturating_sub(1));
+        if masked < bitmask {
+            set.insert(masked.saturating_add(1));
+        }
+    };
+    for insn in decoded {
+        if let Some((_, imm)) = insn.compare {
+            add(imm);
+        }
+        if let Some(effect) = insn.value {
+            match effect.source {
+                ValueSource::Immediate(imm) | ValueSource::AndImmediate { imm, .. } => add(imm),
+                ValueSource::AddImmediate { imm, .. } => {
+                    if let Ok(u) = u64::try_from(imm) {
+                        add(u);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    set.into_iter().collect()
+}
+
+fn refine_edge_state(
+    arch: ArchKind,
+    bits: u8,
+    block_last_dec: Option<&DecodedInsn>,
+    edge_kind: CfgEdgeKind,
+    state: &AbstractState,
+) -> Option<AbstractState> {
+    if !matches!(edge_kind, CfgEdgeKind::Branch | CfgEdgeKind::Fallthrough) {
+        return Some(state.clone());
+    }
+    let Some(dec_branch) = block_last_dec else {
+        return Some(state.clone());
+    };
+    if !dec_branch.is_conditional || !dec_branch.is_jump {
+        return Some(state.clone());
+    }
+    let taken = edge_kind == CfgEdgeKind::Branch;
+
+    let (lhs_reg, rhs_reg, rhs_val, raw_pred) = match arch {
+        ArchKind::Riscv32 | ArchKind::Riscv64 => {
+            let pred = decode_branch_predicate(arch, &dec_branch.mnemonic, false)?;
+            if let Some((lhs, rhs)) = dec_branch.branch_registers {
+                (
+                    normalize_register(arch, lhs),
+                    Some(normalize_register(arch, rhs)),
+                    state.reg(arch, rhs),
+                    pred,
+                )
+            } else if dec_branch.regs_read.len() == 1 {
+                let reg = normalize_register(arch, dec_branch.regs_read[0]);
+                (
+                    reg,
+                    None,
+                    AbstractValue::Absolute(StridedInterval::Const(0)),
+                    pred,
+                )
+            } else {
+                return Some(state.clone());
+            }
+        }
+        ArchKind::Aarch64 | ArchKind::X86_64 => {
+            let lower_m = dec_branch.mnemonic.to_ascii_lowercase();
+            if matches!(lower_m.as_str(), "cbz" | "cbnz") {
+                let reg = normalize_register(arch, *dec_branch.regs_read.first()?);
+                let pred = decode_branch_predicate(arch, &lower_m, false)?;
+                (
+                    reg,
+                    None,
+                    AbstractValue::Absolute(StridedInterval::Const(0)),
+                    pred,
+                )
+            } else if let Some(cmp) = state.last_cmp {
+                let pred = decode_branch_predicate(arch, &lower_m, cmp.eq_ne_only)?;
+                let Some(lreg) = cmp.left_reg else {
+                    return Some(state.clone());
+                };
+                // Only refine if `lreg` still holds the value compared in `cmp`.
+                if state.reg(arch, lreg) != cmp.left {
+                    return Some(state.clone());
+                }
+                (lreg, cmp.right_reg, cmp.right, pred)
+            } else {
+                return Some(state.clone());
+            }
+        }
+    };
+
+    let pred = if taken { raw_pred } else { raw_pred.negate() };
+    let mut refined = state.clone();
+
+    let lhs_si = match state.reg(arch, lhs_reg) {
+        AbstractValue::Absolute(si) => si,
+        AbstractValue::Top => StridedInterval::Top,
+        AbstractValue::Bottom => return None,
+        AbstractValue::StackRelative(_) => return Some(refined),
+    };
+    let rhs_si = match rhs_val {
+        AbstractValue::Absolute(si) => si,
+        AbstractValue::Top => StridedInterval::Top,
+        AbstractValue::Bottom => return None,
+        AbstractValue::StackRelative(_) => return Some(refined),
+    };
+
+    let next_lhs = refine_interval_by_predicate(lhs_si, rhs_si, pred, bits);
+    if next_lhs == StridedInterval::Bottom {
+        return None;
+    }
+    if next_lhs != lhs_si {
+        refined.set_reg(arch, lhs_reg, AbstractValue::Absolute(next_lhs));
+    }
+    if let Some(rreg) = rhs_reg {
+        let next_rhs = refine_interval_by_predicate(rhs_si, next_lhs, pred.reverse(), bits);
+        if next_rhs == StridedInterval::Bottom {
+            return None;
+        }
+        if next_rhs != rhs_si {
+            refined.set_reg(arch, rreg, AbstractValue::Absolute(next_rhs));
+        }
+    }
+    Some(refined)
+}
+
+fn refine_interval_by_predicate(
+    lhs: StridedInterval,
+    rhs: StridedInterval,
+    pred: CmpPredicate,
+    bits: u8,
+) -> StridedInterval {
+    let bitmask = mask_for_bits(bits);
+    let sign_bit = 1_u64 << (bits.saturating_sub(1));
+    let Some((r_min, r_max, _)) = rhs.bounds() else {
+        return lhs;
+    };
+
+    let constraint = match pred {
+        CmpPredicate::Eq => rhs,
+        CmpPredicate::Ne => {
+            if r_min == r_max {
+                if lhs == StridedInterval::Const(r_min) {
+                    return StridedInterval::Bottom;
+                }
+                if let Some((l_min, l_max, _)) = lhs.bounds() {
+                    if l_min == r_min {
+                        return if l_min < l_max {
+                            StridedInterval::from_bounds(l_min + 1, l_max, 1)
+                        } else {
+                            StridedInterval::Bottom
+                        };
+                    }
+                    if l_max == r_min {
+                        return if l_min < l_max {
+                            StridedInterval::from_bounds(l_min, l_max - 1, 1)
+                        } else {
+                            StridedInterval::Bottom
+                        };
+                    }
+                }
+            }
+            return lhs;
+        }
+        CmpPredicate::UnsignedLt => {
+            if r_max == 0 {
+                return StridedInterval::Bottom;
+            }
+            StridedInterval::from_bounds(0, r_max - 1, 1)
+        }
+        CmpPredicate::UnsignedLe => StridedInterval::from_bounds(0, r_max, 1),
+        CmpPredicate::UnsignedGt => {
+            if r_min >= bitmask {
+                return StridedInterval::Bottom;
+            }
+            StridedInterval::from_bounds(r_min + 1, bitmask, 1)
+        }
+        CmpPredicate::UnsignedGe => StridedInterval::from_bounds(r_min, bitmask, 1),
+        CmpPredicate::SignedGe => {
+            if r_min == r_max && r_min < sign_bit {
+                StridedInterval::from_bounds(r_min, sign_bit - 1, 1)
+            } else {
+                return lhs;
+            }
+        }
+        CmpPredicate::SignedGt => {
+            if r_min == r_max && r_min + 1 < sign_bit {
+                StridedInterval::from_bounds(r_min + 1, sign_bit - 1, 1)
+            } else {
+                return lhs;
+            }
+        }
+        CmpPredicate::SignedLt => {
+            if r_min == r_max
+                && r_min < sign_bit
+                && lhs.bounds().is_some_and(|(_, l_max, _)| l_max < sign_bit)
+            {
+                if r_min == 0 {
+                    return StridedInterval::Bottom;
+                }
+                StridedInterval::from_bounds(0, r_min - 1, 1)
+            } else {
+                return lhs;
+            }
+        }
+        CmpPredicate::SignedLe => {
+            if r_min == r_max
+                && r_min < sign_bit
+                && lhs.bounds().is_some_and(|(_, l_max, _)| l_max < sign_bit)
+            {
+                StridedInterval::from_bounds(0, r_min, 1)
+            } else {
+                return lhs;
+            }
+        }
+    };
+    lhs.intersect(constraint)
+}
+
+#[allow(clippy::too_many_lines)]
 fn solve_function_ai(
     function: &CfgFunction,
     decoded_by_fn: &BTreeMap<u64, Vec<DecodedInsn>>,
@@ -1024,6 +1392,8 @@ fn solve_function_ai(
     let decoded = decoded_by_fn.get(&function.address)?;
     let decoded_map: BTreeMap<u64, &DecodedInsn> =
         decoded.iter().map(|insn| (insn.address, insn)).collect();
+    let bits = arch_bits(image.arch);
+    let thresholds = collect_function_thresholds(decoded, bits);
 
     let mut entry_states: BTreeMap<NodeIndex, AbstractState> = BTreeMap::new();
     entry_states.insert(entry, AbstractState::entry(image.arch));
@@ -1054,20 +1424,29 @@ fn solve_function_ai(
                 state.regs.clear();
             }
         }
+        let last_dec = block
+            .instructions
+            .last()
+            .and_then(|insn| decoded_map.get(&insn.address).copied());
 
         for edge in function.cfg.graph.edges_directed(node, Direction::Outgoing) {
             let target = edge.target();
+            let Some(edge_state) =
+                refine_edge_state(image.arch, bits, last_dec, edge.weight().kind, &state)
+            else {
+                continue;
+            };
             let changed = match entry_states.get(&target) {
                 None => {
-                    entry_states.insert(target, state.clone());
+                    entry_states.insert(target, edge_state);
                     true
                 }
                 Some(prev) => {
                     let target_visits = visits.get(&target).copied().unwrap_or(0);
                     let next = if target_visits >= MAX_PRE_WIDEN_VISITS {
-                        prev.widen(&state, image.arch)
+                        prev.widen_with_thresholds(&edge_state, image.arch, &thresholds)
                     } else {
-                        prev.join(&state, image.arch)
+                        prev.join(&edge_state, image.arch)
                     };
                     if &next == prev {
                         false
@@ -1080,6 +1459,57 @@ fn solve_function_ai(
             if changed && queued.insert(target) {
                 worklist.push_back(target);
             }
+        }
+    }
+
+    // Bounded narrowing passes: tighten widened post-fixpoint states using edge
+    // refinement while remaining strictly sound.
+    let ordered_nodes: Vec<NodeIndex> = function.cfg.blocks_by_address.values().copied().collect();
+    for _ in 0..NARROWING_ROUNDS {
+        let mut incoming_joined: BTreeMap<NodeIndex, AbstractState> = BTreeMap::new();
+        incoming_joined.insert(entry, AbstractState::entry(image.arch));
+        for &node in &ordered_nodes {
+            let Some(mut state) = entry_states.get(&node).cloned() else {
+                continue;
+            };
+            let block = &function.cfg.graph[node];
+            for insn in &block.instructions {
+                if let Some(dec) = decoded_map.get(&insn.address) {
+                    transfer_instruction(image.arch, image, dec, &mut state);
+                } else {
+                    state = AbstractState::entry(image.arch);
+                    state.regs.clear();
+                }
+            }
+            let last_dec = block
+                .instructions
+                .last()
+                .and_then(|insn| decoded_map.get(&insn.address).copied());
+            for edge in function.cfg.graph.edges_directed(node, Direction::Outgoing) {
+                let target = edge.target();
+                let Some(edge_state) =
+                    refine_edge_state(image.arch, bits, last_dec, edge.weight().kind, &state)
+                else {
+                    continue;
+                };
+                incoming_joined
+                    .entry(target)
+                    .and_modify(|acc| *acc = acc.join(&edge_state, image.arch))
+                    .or_insert(edge_state);
+            }
+        }
+        let mut tightened = false;
+        for (&node, joined_in) in &incoming_joined {
+            if let Some(prev) = entry_states.get(&node) {
+                let narrowed = prev.narrow(joined_in, image.arch);
+                if &narrowed != prev {
+                    entry_states.insert(node, narrowed);
+                    tightened = true;
+                }
+            }
+        }
+        if !tightened {
+            break;
         }
     }
 
@@ -1494,6 +1924,38 @@ enum CmpPredicate {
     UnsignedLe,
     UnsignedGt,
     UnsignedGe,
+}
+
+impl CmpPredicate {
+    const fn negate(self) -> Self {
+        match self {
+            Self::Eq => Self::Ne,
+            Self::Ne => Self::Eq,
+            Self::SignedLt => Self::SignedGe,
+            Self::SignedLe => Self::SignedGt,
+            Self::SignedGt => Self::SignedLe,
+            Self::SignedGe => Self::SignedLt,
+            Self::UnsignedLt => Self::UnsignedGe,
+            Self::UnsignedLe => Self::UnsignedGt,
+            Self::UnsignedGt => Self::UnsignedLe,
+            Self::UnsignedGe => Self::UnsignedLt,
+        }
+    }
+
+    const fn reverse(self) -> Self {
+        match self {
+            Self::Eq => Self::Eq,
+            Self::Ne => Self::Ne,
+            Self::SignedLt => Self::SignedGt,
+            Self::SignedLe => Self::SignedGe,
+            Self::SignedGt => Self::SignedLt,
+            Self::SignedGe => Self::SignedLe,
+            Self::UnsignedLt => Self::UnsignedGt,
+            Self::UnsignedLe => Self::UnsignedGe,
+            Self::UnsignedGt => Self::UnsignedLt,
+            Self::UnsignedGe => Self::UnsignedLe,
+        }
+    }
 }
 
 #[must_use]
@@ -1917,5 +2379,38 @@ mod tests {
             rv.reg(ArchKind::Riscv64, zero),
             AbstractValue::Absolute(StridedInterval::Const(0))
         );
+    }
+
+    #[test]
+    fn threshold_widening_narrowing_and_predicate_refinement() {
+        let thresholds = [0_u64, 1, 7, 8, 9, 15, 16];
+        let a = StridedInterval::Const(0);
+        let b = StridedInterval::Const(1);
+        let widened = a.widen_with_thresholds(b, &thresholds);
+        assert_eq!(widened, StridedInterval::from_bounds(0, 1, 1));
+        let widened2 = widened.widen_with_thresholds(StridedInterval::Const(2), &thresholds);
+        // Snaps to threshold 7 instead of Top!
+        assert_eq!(widened2, StridedInterval::from_bounds(0, 7, 1));
+
+        // Edge refinement on unsigned `x < 8` refines `Top` to `[0, 7]`.
+        let refined = super::refine_interval_by_predicate(
+            StridedInterval::Top,
+            StridedInterval::Const(8),
+            CmpPredicate::UnsignedLt,
+            64,
+        );
+        assert_eq!(refined, StridedInterval::from_bounds(0, 7, 1));
+
+        // Subsequent check `x >= 8` on `[0, 7]` evaluates to Bottom (infeasible)!
+        let impossible = super::refine_interval_by_predicate(
+            refined,
+            StridedInterval::Const(8),
+            CmpPredicate::UnsignedGe,
+            64,
+        );
+        assert_eq!(impossible, StridedInterval::Bottom);
+
+        // Narrowing tightens `Top` down to refined interval.
+        assert_eq!(StridedInterval::Top.narrow(refined), refined);
     }
 }
