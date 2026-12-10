@@ -3956,7 +3956,46 @@ fn frequency_only_timing_info(frequency_hz: Option<u64>) -> TimingInfo {
 }
 
 #[allow(clippy::too_many_lines)]
+pub(crate) fn is_timing_model_certifiable(program: &cfg::ProgramCfg) -> bool {
+    enforce_timing_safety(program).is_ok()
+}
+
 fn enforce_safe_wcet(program: &cfg::ProgramCfg) -> Result<()> {
+    enforce_timing_safety(program)?;
+    let wcet = program
+        .wcet
+        .as_ref()
+        .ok_or_else(|| Error::UnsafeWcet("no [wcet] section was enabled".to_owned()))?;
+    if wcet.roots.is_empty() {
+        return Err(Error::UnsafeWcet(
+            "no execution roots were analyzed".to_owned(),
+        ));
+    }
+    let unsafe_roots: Vec<String> = wcet
+        .roots
+        .iter()
+        .filter(|root| root.status != cfg::CfgWcetStatus::Bounded)
+        .map(|root| {
+            let name = root
+                .name
+                .as_deref()
+                .unwrap_or_else(|| root.function.as_str());
+            format!("{name} ({})", wcet_status_name(root.status))
+        })
+        .collect();
+    if unsafe_roots.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::UnsafeWcet(format!(
+            "{} execution root(s) are not bounded: {}",
+            unsafe_roots.len(),
+            unsafe_roots.join(", ")
+        )))
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn enforce_timing_safety(program: &cfg::ProgramCfg) -> Result<()> {
     let Some(wcet) = program.wcet.as_ref() else {
         return Err(Error::UnsafeWcet(
             "no [wcet] section was enabled".to_owned(),
@@ -4061,32 +4100,7 @@ fn enforce_safe_wcet(program: &cfg::ProgramCfg) -> Result<()> {
             memory.unresolved_accesses, memory.unmapped_accesses
         )));
     }
-    if wcet.roots.is_empty() {
-        return Err(Error::UnsafeWcet(
-            "no execution roots were analyzed".to_owned(),
-        ));
-    }
-    let unsafe_roots: Vec<String> = wcet
-        .roots
-        .iter()
-        .filter(|root| root.status != cfg::CfgWcetStatus::Bounded)
-        .map(|root| {
-            let name = root
-                .name
-                .as_deref()
-                .unwrap_or_else(|| root.function.as_str());
-            format!("{name} ({})", wcet_status_name(root.status))
-        })
-        .collect();
-    if unsafe_roots.is_empty() {
-        Ok(())
-    } else {
-        Err(Error::UnsafeWcet(format!(
-            "{} execution root(s) are not bounded: {}",
-            unsafe_roots.len(),
-            unsafe_roots.join(", ")
-        )))
-    }
+    Ok(())
 }
 
 fn wcet_status_name(status: cfg::CfgWcetStatus) -> &'static str {

@@ -49,7 +49,7 @@ use crate::timing::{PipelineFunctionModel, PipelineState};
 use crate::wcet::{
     CallContext, VersionSummaries, aggregate_context_summaries, build_call_info_with,
     callee_context, frequency_hz, function_call_targets, plan_contexts_with_sites, root_results,
-    time_ns, unbounded_summary, unknown_summary,
+    shortest_path_bcet, time_ns, unbounded_summary, unknown_summary,
 };
 
 pub(crate) const MODEL_NAME: &str = "cfg-ipet";
@@ -409,7 +409,7 @@ fn analyze_program_impl(
     info
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn analyze_function<'a, F>(
     program: &ProgramCfg,
     function: &CfgFunction,
@@ -496,7 +496,39 @@ where
     };
     partial |= outcome.partial;
     let cycles = outcome.solution.objective;
-    let time_ns = time_ns(cycles, frequency_hz);
+    let time_ns_val = time_ns(cycles, frequency_hz);
+    let loops = build_loops(&function.cfg, entry, &analysis, facts, scope).ok();
+    let nonterminating_headers: BTreeSet<NodeIndex> = loops
+        .as_ref()
+        .map(|items| {
+            items
+                .iter()
+                .filter(|item| !item.has_exit)
+                .map(|item| item.header)
+                .collect()
+        })
+        .unwrap_or_default();
+    let bcet_cycles = solve_bcet_ipet(
+        &function.cfg,
+        entry,
+        &analysis,
+        &reachable_nodes,
+        &call_info.block_bcet_cycles,
+        facts,
+        &function.id,
+        scope,
+    )
+    .or_else(|| {
+        shortest_path_bcet(
+            &function.cfg,
+            entry,
+            &reachable_nodes,
+            &call_info.block_bcet_cycles,
+            &nonterminating_headers,
+        )
+    })
+    .map(|bcet| bcet.min(cycles));
+    let bcet_time_ns = bcet_cycles.and_then(|bcet| time_ns(bcet, frequency_hz));
     CfgFunctionWcet {
         status: if partial {
             CfgWcetStatus::Partial
@@ -504,13 +536,116 @@ where
             CfgWcetStatus::Bounded
         },
         cycles: Some(cycles),
-        time_ns,
+        bcet_cycles,
+        time_ns: time_ns_val,
+        bcet_time_ns,
         path: Vec::new(),
         reason: partial.then(|| "incomplete-call-or-control-flow-model".to_owned()),
         unresolved_calls: call_info.unresolved_calls,
         external_calls: call_info.external_calls,
         ipet: Some(outcome.solution),
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn solve_bcet_ipet(
+    cfg: &FunctionCfg,
+    entry: NodeIndex,
+    analysis: &crate::cfg_graph::CfgGraphAnalysis,
+    reachable_nodes: &BTreeSet<NodeIndex>,
+    call_bcet_cycles: &BTreeMap<NodeIndex, f64>,
+    facts: &FlowFacts,
+    function_id: &FunctionId,
+    scope: FactScope<'_>,
+) -> Option<f64> {
+    let loops = build_loops(cfg, entry, analysis, facts, scope).ok()?;
+    let mut nodes: Vec<NodeIndex> = reachable_nodes.iter().copied().collect();
+    nodes.sort_by_key(|node| (cfg.graph[*node].address, node.index()));
+    let mut vars = ProblemVariables::new();
+    let mut block_vars: BTreeMap<NodeIndex, Variable> = BTreeMap::new();
+    for node in &nodes {
+        block_vars.insert(*node, vars.add(good_lp::variable().integer().min(0.0)));
+    }
+    let mut edges: Vec<(EdgeIndex, NodeIndex, NodeIndex, u64)> = cfg
+        .graph
+        .edge_references()
+        .filter(|edge| {
+            reachable_nodes.contains(&edge.source()) && reachable_nodes.contains(&edge.target())
+        })
+        .map(|edge| (edge.id(), edge.source(), edge.target(), edge.weight().site))
+        .collect();
+    edges.sort_by_key(|(_, source, target, site)| {
+        (
+            cfg.graph[*source].address,
+            cfg.graph[*target].address,
+            *site,
+        )
+    });
+    let mut edge_vars: BTreeMap<EdgeIndex, Variable> = BTreeMap::new();
+    for (id, _, _, _) in &edges {
+        edge_vars.insert(*id, vars.add(good_lp::variable().integer().min(0.0)));
+    }
+    let mut loop_exit_vars: BTreeMap<NodeIndex, Variable> = BTreeMap::new();
+    for loop_ in &loops {
+        if !loop_.has_exit && !loop_exit_vars.contains_key(&loop_.header) {
+            loop_exit_vars.insert(
+                loop_.header,
+                vars.add(good_lp::variable().integer().min(0.0)),
+            );
+        }
+    }
+    if block_vars
+        .len()
+        .saturating_add(edge_vars.len())
+        .saturating_add(loop_exit_vars.len())
+        > MAX_MODEL_VARIABLES
+    {
+        return None;
+    }
+    if !block_vars.contains_key(&entry) {
+        return None;
+    }
+    let mut min_objective = Expression::from(0.0);
+    for (node, var) in &block_vars {
+        let local_min = cfg.graph[*node]
+            .cycles
+            .map_or(0.0, |range| range.min.max(0.0));
+        let call_min = call_bcet_cycles.get(node).copied().unwrap_or(0.0).max(0.0);
+        let weight = local_min + call_min;
+        if weight > 0.0 {
+            min_objective += *var * weight;
+        }
+    }
+    let mut model_constraints =
+        constraints(cfg, entry, &loops, &block_vars, &edge_vars, &loop_exit_vars);
+    model_constraints.extend(non_loop_constraints(
+        cfg,
+        &block_vars,
+        &edge_vars,
+        facts,
+        function_id,
+        scope,
+    ));
+    model_constraints.extend(infeasible_path_constraints(
+        cfg,
+        &block_vars,
+        &edge_vars,
+        facts,
+        function_id,
+        scope,
+        &mut vars,
+    ));
+    let solution = vars
+        .minimise(min_objective.clone())
+        .using(good_lp::microlp)
+        .with_all(model_constraints)
+        .solve()
+        .ok()?;
+    if !matches!(solution.status(), SolutionStatus::Optimal) {
+        return None;
+    }
+    let value = solution.eval(&min_objective);
+    value.is_finite().then(|| value.max(0.0))
 }
 
 #[derive(Debug)]
@@ -15322,5 +15457,48 @@ max_states = 1
             "a callee entry block must count as group presence: {entry} < {baseline}"
         );
         assert!(entry_facts.infeasible_paths()[0].applied);
+    }
+
+    #[test]
+    fn computes_sound_bcet_and_respects_branch_facts() {
+        let cfg = FunctionCfg::build(
+            vec![
+                block(0x7000, CfgTerminator::Branch, 2.0),
+                block(0x7002, CfgTerminator::Jump, 3.0),
+                block(0x7004, CfgTerminator::Jump, 12.0),
+                block(0x7006, CfgTerminator::Return, 4.0),
+            ],
+            vec![
+                edge(0x7000, 0x7002, CfgEdgeKind::Branch),
+                edge(0x7000, 0x7004, CfgEdgeKind::Fallthrough),
+                edge(0x7002, 0x7006, CfgEdgeKind::Jump),
+                edge(0x7004, 0x7006, CfgEdgeKind::Jump),
+            ],
+            Some(0x7000),
+        );
+        let program = ProgramCfg::new(vec![function(0x7000, cfg)]);
+        let mut unconstrained = program.clone();
+        let _ = analyze_program(&mut unconstrained, &facts());
+        let wcet = unconstrained.functions[0].wcet.as_ref().expect("WCET");
+        assert_eq!(wcet.cycles, Some(18.0));
+        assert_eq!(wcet.bcet_cycles, Some(9.0));
+
+        let (_, disabled_short_facts) = analyze_with(
+            &program,
+            r#"
+<flowfacts>
+  <function name="main">
+    <conditional address="0x7000">
+      <case cond="1" executed="false"/>
+    </conditional>
+  </function>
+</flowfacts>
+"#,
+        );
+        let mut constrained = program;
+        let _ = analyze_program(&mut constrained, &disabled_short_facts);
+        let constrained_wcet = constrained.functions[0].wcet.as_ref().expect("WCET");
+        assert_eq!(constrained_wcet.bcet_cycles, Some(18.0));
+        assert_eq!(constrained_wcet.cycles, Some(18.0));
     }
 }

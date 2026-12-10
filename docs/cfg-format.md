@@ -349,9 +349,12 @@ missing metadata falls back to the existing bounded heuristics.
 
 ## JSON document
 
-`cfg_schema_version` is `2.45`.
+`cfg_schema_version` is `2.46`.
 Every document contains image metadata, diagnostics, and the selected
-functions. Version 2.45 adds the specific loop `iteration` field to
+functions. Version 2.46 adds `bcet_cycles` and `bcet_time_ns` (sound best-case
+execution-time lower bounds) to per-function `wcet` and top-level
+`wcet.roots[]` summaries to pair directly with `PrioritizedTPN` TDG intervals.
+Version 2.45 adds the specific loop `iteration` field to
 infeasible-path conflict records. Version 2.44 adds `calls` listing every group
 of a multi-group cross-function conflict; `call` remains the first group. Version 2.43 adds per-frame call-site addresses to contextual flow-fact metadata. Version 2.42 adds IPET `partitioning` metadata for SESE
 region summaries. Version 2.41 adds store-to-load forwarding metadata
@@ -431,7 +434,7 @@ global data.
 
 ```json
 {
-  "cfg_schema_version": "2.45",
+  "cfg_schema_version": "2.46",
   "image": { "arch": "riscv32", "...": "..." },
   "timing": { "models": [], "frequency_domains": [] },
   "wcet": {
@@ -473,7 +476,8 @@ global data.
     "functions_unbounded": 4, "functions_unknown": 0,
     "roots": [
       { "function": "fn:0x800085c", "kind": "task", "name": "sensor_task",
-        "status": "partial", "cycles": 87.0, "time_ns": 517.86 }
+        "status": "partial", "cycles": 87.0, "bcet_cycles": 24.0,
+        "time_ns": 517.86, "bcet_time_ns": 142.86 }
     ],
     "caveats": []
   },
@@ -639,7 +643,9 @@ block address:
 "wcet": {
   "status": "partial",
   "cycles": 87.0,
+  "bcet_cycles": 24.0,
   "time_ns": 517.86,
+  "bcet_time_ns": 142.86,
   "reason": "incomplete-call-or-control-flow-model",
   "unresolved_calls": 0,
   "external_calls": 0,
@@ -1198,3 +1204,21 @@ asserts that the CFG validates.
   `system_model` is an activation/resource-budget state-equation relaxation
   plus response, blocking and slot-based feasibility analyses, not a
   scheduler or exact-reachability analysis.
+
+## PrioritizedTPN TDG Export
+
+In addition to CFG JSON, `cfgtime` exports `PrioritizedTPN` Timed Dependency
+Graph (TDG) JSON directly from analyzed Rust `no_std` ELFs:
+
+- `--view tdg`: exports recovered execution roots as TDG `task` nodes with
+  outward-rounded integer `[min, max]` intervals (`floor(bcet)`, `ceil(wcet)`),
+  `2k + 1` lock-span segments (`[min, max, false]` on critical-section /
+  spinlock spans), `configuration.resources`, and strict `wcet_kind` provenance
+  (`"certified"`, `"model"`, `"estimated"`, or `"pending"`).
+- `--populate-tdg <PATH>`: reads an existing `PrioritizedTPN` TDG template
+  containing `"wcet_kind": "pending"` tasks and back-annotates `"time"`,
+  `"wcet_kind"`, `"wcet_method"`, and `"wcet_artifact"` in place while
+  preserving scheduling topology, periods, deadlines, and priorities.
+- `--time-unit <cycles|ns|us|ms>`: selects the integer output time unit
+  (defaults to `ns` when core clock frequency is known, or `cycles`
+  otherwise).

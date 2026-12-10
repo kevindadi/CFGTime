@@ -24,7 +24,7 @@ use crate::loader::{ArchKind, Image};
 use crate::rules::normalize_crate_hashes;
 
 /// Version of the JSON CFG document emitted by this module.
-pub const CFG_SCHEMA_VERSION: &str = "2.45";
+pub const CFG_SCHEMA_VERSION: &str = "2.46";
 
 /// A control-flow terminator classification for a basic block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -1179,9 +1179,16 @@ pub struct CfgFunctionWcet {
     /// Worst-case cycles, when finite.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cycles: Option<f64>,
+    /// Best-case cycles (sound lower bound), when finite.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bcet_cycles: Option<f64>,
     /// Worst-case time in nanoseconds, when a core frequency is known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub time_ns: Option<f64>,
+    /// Best-case time in nanoseconds (sound lower bound), when a core frequency
+    /// is known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bcet_time_ns: Option<f64>,
     /// Worst-case local block path.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub path: Vec<BlockId>,
@@ -1311,9 +1318,16 @@ pub struct CfgWcetRoot {
     /// Worst-case cycles, when finite.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cycles: Option<f64>,
+    /// Best-case cycles (sound lower bound), when finite.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bcet_cycles: Option<f64>,
     /// Worst-case time in nanoseconds, when a core frequency is known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub time_ns: Option<f64>,
+    /// Best-case time in nanoseconds (sound lower bound), when a core frequency
+    /// is known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bcet_time_ns: Option<f64>,
     /// Worst-case local block path.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub path: Vec<BlockId>,

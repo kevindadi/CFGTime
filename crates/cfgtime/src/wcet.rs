@@ -7,7 +7,8 @@
 //! Interprocedural call costs are computed bottom-up over call-graph SCCs.
 //! Recursive SCCs are reported as unbounded.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque};
 
 use petgraph::algo::tarjan_scc;
 use petgraph::graph::DiGraph;
@@ -621,7 +622,19 @@ pub(crate) fn aggregate_context_summaries<'a>(
             .unwrap_or(0.0)
             .total_cmp(&right.cycles.unwrap_or(0.0))
     })?;
+    let bcet_cycles = summaries
+        .iter()
+        .filter_map(|summary| summary.bcet_cycles)
+        .reduce(f64::min)
+        .map(|bcet| best.cycles.map_or(bcet, |wcet| bcet.min(wcet)));
+    let bcet_time_ns = summaries
+        .iter()
+        .filter_map(|summary| summary.bcet_time_ns)
+        .reduce(f64::min)
+        .map(|bcet| best.time_ns.map_or(bcet, |wcet| bcet.min(wcet)));
     let mut result = (*best).clone();
+    result.bcet_cycles = bcet_cycles;
+    result.bcet_time_ns = bcet_time_ns;
     result.status = if partial {
         CfgWcetStatus::Partial
     } else {
@@ -702,7 +715,16 @@ where
             );
         }
     };
-    let time_ns = path.cycles_time_ns(frequency_hz);
+    let time_ns_val = path.cycles_time_ns(frequency_hz);
+    let bcet_cycles = shortest_path_bcet(
+        &function.cfg,
+        entry,
+        &reachable_nodes,
+        &call_info.block_bcet_cycles,
+        &loops.nonterminating_headers,
+    )
+    .map(|bcet| bcet.min(path.cycles));
+    let bcet_time_ns = bcet_cycles.and_then(|bcet| time_ns(bcet, frequency_hz));
     CfgFunctionWcet {
         status: if partial {
             CfgWcetStatus::Partial
@@ -710,7 +732,9 @@ where
             CfgWcetStatus::Bounded
         },
         cycles: Some(path.cycles),
-        time_ns,
+        bcet_cycles,
+        time_ns: time_ns_val,
+        bcet_time_ns,
         path: path.path,
         reason: partial.then(|| partial_reason.to_owned()),
         unresolved_calls: call_info.unresolved_calls,
@@ -743,6 +767,7 @@ struct LoopContext {
     backedges: BTreeMap<(NodeIndex, NodeIndex), Vec<usize>>,
     reset_on_backedge: Vec<Vec<usize>>,
     nonterminating_bounded: bool,
+    nonterminating_headers: BTreeSet<NodeIndex>,
 }
 
 fn build_loop_context(
@@ -762,6 +787,7 @@ fn build_loop_context(
     let mut loop_block_sets = Vec::new();
     let mut headers = Vec::new();
     let mut nonterminating_bounded = false;
+    let mut nonterminating_headers = BTreeSet::new();
     for loop_ in &analysis.loops {
         let Some(&header_node) = node_by_id.get(&loop_.header) else {
             return Err("loop-header-missing".to_owned());
@@ -782,6 +808,7 @@ fn build_loop_context(
                 return Err(format!("non-terminating-loop:0x{header_address:x}"));
             }
             nonterminating_bounded = true;
+            nonterminating_headers.insert(header_node);
         }
         let index = bounds.len();
         bounds.push(bound);
@@ -816,6 +843,7 @@ fn build_loop_context(
         backedges,
         reset_on_backedge,
         nonterminating_bounded,
+        nonterminating_headers,
     })
 }
 
@@ -920,8 +948,108 @@ impl PathContext<'_> {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+struct MinState {
+    cost: f64,
+    node: NodeIndex,
+}
+
+impl PartialEq for MinState {
+    fn eq(&self, other: &Self) -> bool {
+        self.node == other.node && self.cost.to_bits() == other.cost.to_bits()
+    }
+}
+
+impl Eq for MinState {}
+
+impl Ord for MinState {
+    fn cmp(&self, other: &Self) -> Ordering {
+        other
+            .cost
+            .total_cmp(&self.cost)
+            .then_with(|| other.node.index().cmp(&self.node.index()))
+    }
+}
+
+impl PartialOrd for MinState {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// Computes a sound shortest-path lower bound (BCET) in cycles from `entry` to
+/// any function exit (a block with no outgoing CFG edges, or a non-terminating
+/// loop header).
+#[must_use]
+pub(crate) fn shortest_path_bcet(
+    cfg: &FunctionCfg,
+    entry: NodeIndex,
+    reachable_nodes: &BTreeSet<NodeIndex>,
+    block_bcet_cycles: &BTreeMap<NodeIndex, f64>,
+    nonterminating_headers: &BTreeSet<NodeIndex>,
+) -> Option<f64> {
+    if !reachable_nodes.contains(&entry) {
+        return None;
+    }
+    let node_cost = |node: NodeIndex| -> f64 {
+        let local = cfg.graph[node]
+            .cycles
+            .map_or(0.0, |range| range.min.max(0.0));
+        let calls = block_bcet_cycles
+            .get(&node)
+            .copied()
+            .unwrap_or(0.0)
+            .max(0.0);
+        local + calls
+    };
+    let mut dist: BTreeMap<NodeIndex, f64> = BTreeMap::new();
+    let mut heap = BinaryHeap::new();
+    let start_cost = node_cost(entry);
+    dist.insert(entry, start_cost);
+    heap.push(MinState {
+        cost: start_cost,
+        node: entry,
+    });
+    let mut best_exit: Option<f64> = None;
+    while let Some(MinState { cost, node }) = heap.pop() {
+        if dist
+            .get(&node)
+            .is_some_and(|known| cost > *known + f64::EPSILON)
+        {
+            continue;
+        }
+        let mut has_outgoing = false;
+        for edge in cfg
+            .graph
+            .edges_directed(node, petgraph::Direction::Outgoing)
+        {
+            let target = edge.target();
+            if !reachable_nodes.contains(&target) {
+                continue;
+            }
+            has_outgoing = true;
+            let next_cost = cost + node_cost(target);
+            if dist
+                .get(&target)
+                .is_none_or(|known| next_cost + 1e-12 < *known)
+            {
+                dist.insert(target, next_cost);
+                heap.push(MinState {
+                    cost: next_cost,
+                    node: target,
+                });
+            }
+        }
+        if !has_outgoing || nonterminating_headers.contains(&node) {
+            best_exit = Some(best_exit.map_or(cost, |current| current.min(cost)));
+        }
+    }
+    best_exit.or(Some(start_cost))
+}
+
 pub(crate) struct CallInfo {
     pub(crate) block_cycles: BTreeMap<NodeIndex, f64>,
+    pub(crate) block_bcet_cycles: BTreeMap<NodeIndex, f64>,
     pub(crate) partial: bool,
     pub(crate) unresolved_calls: u32,
     pub(crate) external_calls: u32,
@@ -937,12 +1065,14 @@ where
     F: FnMut(&FunctionId, u64) -> Option<&'a CfgFunctionWcet>,
 {
     let mut block_cycles = BTreeMap::new();
+    let mut block_bcet_cycles = BTreeMap::new();
     let mut partial = !cfg.recovered_calls.is_empty();
     let mut unresolved_calls = u32::try_from(cfg.recovered_calls.len()).unwrap_or(u32::MAX);
     let mut external_calls = 0_u32;
     for node in reachable_nodes {
         let block = &cfg.graph[*node];
         let mut block_total = 0.0_f64;
+        let mut block_bcet_total = 0.0_f64;
         for call in &block.calls {
             if call.null_target {
                 continue;
@@ -952,6 +1082,7 @@ where
             let mut local_count = 0_usize;
             let mut missing = false;
             let mut call_total = 0.0_f64;
+            let mut call_bcet: Option<f64> = None;
             for target in targets {
                 local_count += 1;
                 let Some(summary) = summary_for(&target, call.site) else {
@@ -972,6 +1103,8 @@ where
                         if let Some(cycles) = summary.cycles {
                             call_total = call_total.max(cycles);
                         }
+                        let target_bcet = summary.bcet_cycles.unwrap_or(0.0).max(0.0);
+                        call_bcet = Some(call_bcet.map_or(target_bcet, |cur| cur.min(target_bcet)));
                     }
                 }
             }
@@ -991,13 +1124,25 @@ where
                 partial = true;
             }
             block_total += call_total;
+            if !call.conditional
+                && !call.unresolved
+                && !call.heuristic
+                && !missing
+                && local_count > 0
+            {
+                block_bcet_total += call_bcet.unwrap_or(0.0);
+            }
         }
         if block_total > 0.0 {
             block_cycles.insert(*node, block_total);
         }
+        if block_bcet_total > 0.0 {
+            block_bcet_cycles.insert(*node, block_bcet_total);
+        }
     }
     Ok(CallInfo {
         block_cycles,
+        block_bcet_cycles,
         partial,
         unresolved_calls,
         external_calls,
@@ -1012,7 +1157,9 @@ pub(crate) fn unbounded_summary(
     CfgFunctionWcet {
         status: CfgWcetStatus::Unbounded,
         cycles: None,
+        bcet_cycles: None,
         time_ns: None,
+        bcet_time_ns: None,
         path: Vec::new(),
         reason: Some(reason.to_owned()),
         unresolved_calls,
@@ -1029,7 +1176,9 @@ pub(crate) fn unknown_summary(
     CfgFunctionWcet {
         status: CfgWcetStatus::Unknown,
         cycles: None,
+        bcet_cycles: None,
         time_ns: None,
+        bcet_time_ns: None,
         path: Vec::new(),
         reason: Some(reason.to_owned()),
         unresolved_calls,
@@ -1057,7 +1206,9 @@ pub(crate) fn root_results(
                     name: root.name.clone(),
                     status: summary.status,
                     cycles: summary.cycles,
+                    bcet_cycles: summary.bcet_cycles,
                     time_ns: summary.time_ns,
+                    bcet_time_ns: summary.bcet_time_ns,
                     path: summary.path.clone(),
                 },
                 None => CfgWcetRoot {
@@ -1066,7 +1217,9 @@ pub(crate) fn root_results(
                     name: root.name.clone(),
                     status: CfgWcetStatus::Unknown,
                     cycles: None,
+                    bcet_cycles: None,
                     time_ns: None,
+                    bcet_time_ns: None,
                     path: Vec::new(),
                 },
             }
@@ -1474,7 +1627,9 @@ max_states = 1000
         let summary = |status, cycles| CfgFunctionWcet {
             status,
             cycles,
+            bcet_cycles: cycles.map(|c| c * 0.5),
             time_ns: None,
+            bcet_time_ns: None,
             path: Vec::new(),
             reason: (status != CfgWcetStatus::Bounded).then(|| "test".to_owned()),
             unresolved_calls: 0,
@@ -1486,6 +1641,7 @@ max_states = 1000
         let merged = aggregate_context_summaries([&bounded, &larger]).expect("merged");
         assert_eq!(merged.status, CfgWcetStatus::Bounded);
         assert_eq!(merged.cycles, Some(20.0));
+        assert_eq!(merged.bcet_cycles, Some(5.0));
 
         let partial = summary(CfgWcetStatus::Partial, Some(15.0));
         let merged = aggregate_context_summaries([&bounded, &partial]).expect("merged");
@@ -1561,5 +1717,31 @@ max_states = 1000
         assert_eq!(wcet.status, CfgWcetStatus::Partial);
         assert_eq!(wcet.cycles, Some(1.0));
         assert_eq!(wcet.unresolved_calls, 1);
+    }
+
+    #[test]
+    fn computes_sound_bcet_and_wcet_on_branch_and_loop() {
+        let cfg = FunctionCfg::build(
+            vec![
+                block(0x6000, CfgTerminator::Branch, 2.0, Vec::new()),
+                block(0x6002, CfgTerminator::Jump, 10.0, Vec::new()),
+                block(0x6004, CfgTerminator::Branch, 3.0, Vec::new()),
+                block(0x6006, CfgTerminator::Return, 4.0, Vec::new()),
+            ],
+            vec![
+                edge(0x6000, 0x6002, CfgEdgeKind::Branch),
+                edge(0x6000, 0x6004, CfgEdgeKind::Fallthrough),
+                edge(0x6002, 0x6006, CfgEdgeKind::Jump),
+                edge(0x6004, 0x6004, CfgEdgeKind::Branch),
+                edge(0x6004, 0x6006, CfgEdgeKind::Fallthrough),
+            ],
+            Some(0x6000),
+        );
+        let mut program = ProgramCfg::new(vec![function(0x6000, cfg)]);
+        let info = analyze_program(&mut program, &wcet_profile("default_loop_bound = 4"));
+        assert_eq!(info.functions_analyzed, 1);
+        let wcet = program.functions[0].wcet.as_ref().expect("WCET");
+        assert_eq!(wcet.cycles, Some(18.0));
+        assert_eq!(wcet.bcet_cycles, Some(9.0));
     }
 }

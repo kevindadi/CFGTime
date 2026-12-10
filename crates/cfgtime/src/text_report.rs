@@ -776,7 +776,13 @@ fn render_wcet_root(out: &mut String, program: &ProgramCfg, root: &CfgWcetRoot) 
         .name
         .as_deref()
         .map_or_else(|| function_name(program, &root.function), ToOwned::to_owned);
-    let cost = wcet_cost(root.status, root.cycles, root.time_ns);
+    let cost = wcet_cost(
+        root.status,
+        root.bcet_cycles,
+        root.cycles,
+        root.bcet_time_ns,
+        root.time_ns,
+    );
     let _ = writeln!(out, "  * {}  {name}: {cost}", serde_name(&root.kind));
     if !root.path.is_empty() {
         let _ = writeln!(out, "      path: {}", join_block_path(&root.path));
@@ -973,7 +979,7 @@ fn render_system_model(out: &mut String, model: Option<&CfgSystemModelInfo>) {
             name,
             serde_name(&task.kind),
             task.activation_bound,
-            wcet_cost(task.status, task.cycles, task.time_ns)
+            wcet_cost(task.status, None, task.cycles, None, task.time_ns)
         );
         if let Some(priority) = task.priority {
             let _ = writeln!(out, "    priority {priority}");
@@ -1639,11 +1645,16 @@ fn format_wcet_summary(wcet: &CfgFunctionWcet) -> String {
     let status = serde_name(&wcet.status);
     let cycles = wcet.cycles.map_or_else(
         || "unbounded".to_owned(),
-        |cycles| format!("{cycles:.1} cycle(s)"),
+        |cycles| match wcet.bcet_cycles {
+            Some(bcet) => format!("{cycles:.1} cycle(s) [bcet {bcet:.1}]"),
+            None => format!("{cycles:.1} cycle(s)"),
+        },
     );
-    let time = wcet
-        .time_ns
-        .map_or_else(String::new, |time| format!(", {time:.1} ns"));
+    let time = match (wcet.time_ns, wcet.bcet_time_ns) {
+        (Some(time), Some(bcet)) => format!(", {time:.1} ns [bcet {bcet:.1}]"),
+        (Some(time), None) => format!(", {time:.1} ns"),
+        (None, _) => String::new(),
+    };
     let reason = wcet
         .reason
         .as_ref()
@@ -1651,11 +1662,25 @@ fn format_wcet_summary(wcet: &CfgFunctionWcet) -> String {
     format!("{status}, {cycles}{time}{reason}")
 }
 
-fn wcet_cost(status: CfgWcetStatus, cycles: Option<f64>, time_ns: Option<f64>) -> String {
+fn wcet_cost(
+    status: CfgWcetStatus,
+    bcet_cycles: Option<f64>,
+    cycles: Option<f64>,
+    bcet_time_ns: Option<f64>,
+    time_ns: Option<f64>,
+) -> String {
     let status = serde_name(&status);
     match (cycles, time_ns) {
-        (Some(cycles), Some(time)) => format!("{status}, {cycles:.1} cycle(s), {time:.1} ns"),
-        (Some(cycles), None) => format!("{status}, {cycles:.1} cycle(s)"),
+        (Some(cycles), Some(time)) => match (bcet_cycles, bcet_time_ns) {
+            (Some(bcet_c), Some(bcet_t)) => format!(
+                "{status}, {cycles:.1} cycle(s) [bcet {bcet_c:.1}], {time:.1} ns [bcet {bcet_t:.1}]"
+            ),
+            _ => format!("{status}, {cycles:.1} cycle(s), {time:.1} ns"),
+        },
+        (Some(cycles), None) => match bcet_cycles {
+            Some(bcet_c) => format!("{status}, {cycles:.1} cycle(s) [bcet {bcet_c:.1}]"),
+            None => format!("{status}, {cycles:.1} cycle(s)"),
+        },
         (None, _) => status,
     }
 }
