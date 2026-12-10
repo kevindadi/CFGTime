@@ -4330,6 +4330,7 @@ mod tests {
                 size,
                 kind: SymbolKind::Text,
                 section: Some(".text".to_owned()),
+                is_global: true,
             })
             .collect();
         Image {

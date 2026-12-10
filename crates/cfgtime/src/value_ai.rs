@@ -1590,13 +1590,25 @@ const MAX_PROPAGATED_ARGS: usize = 6;
 struct DirectCallGraph {
     call_edges: BTreeMap<FunctionId, Vec<(FunctionId, u64)>>,
     incoming_sites: BTreeMap<FunctionId, Vec<(FunctionId, u64)>>,
+    site_is_tail: BTreeMap<(FunctionId, u64), bool>,
     external_or_root_ids: BTreeSet<FunctionId>,
 }
 
-fn collect_direct_call_graph(program: &ProgramCfg, explicit_root_addrs: &[u64]) -> DirectCallGraph {
+#[allow(clippy::too_many_lines)]
+fn collect_direct_call_graph(
+    program: &ProgramCfg,
+    image: &Image,
+    explicit_root_addrs: &[u64],
+) -> DirectCallGraph {
+    let fn_by_addr: BTreeMap<u64, FunctionId> = program
+        .functions
+        .iter()
+        .map(|f| (f.address, f.id.clone()))
+        .collect();
     let mut seen = BTreeSet::new();
     let mut call_edges: BTreeMap<FunctionId, Vec<(FunctionId, u64)>> = BTreeMap::new();
     let mut incoming_sites: BTreeMap<FunctionId, Vec<(FunctionId, u64)>> = BTreeMap::new();
+    let mut site_is_tail: BTreeMap<(FunctionId, u64), bool> = BTreeMap::new();
     let mut indirect_targets: BTreeSet<FunctionId> = BTreeSet::new();
     let mut address_taken: BTreeSet<u64> = program.pointer_roots.iter().copied().collect();
 
@@ -1604,27 +1616,36 @@ fn collect_direct_call_graph(program: &ProgramCfg, explicit_root_addrs: &[u64]) 
         address_taken.extend(func.cfg.referenced_addresses.iter().copied());
         for &node in func.cfg.blocks_by_address.values() {
             for call in &func.cfg.graph[node].calls {
-                if call.direct && !call.unresolved {
-                    if let Some(callee) = call.target_function.as_ref()
-                        && seen.insert((func.id.clone(), callee.clone(), call.site))
-                    {
+                let resolved_callee = call
+                    .target_function
+                    .clone()
+                    .or_else(|| call.target.and_then(|addr| fn_by_addr.get(&addr).cloned()));
+                let exact_single_target =
+                    !call.unresolved && !call.heuristic && call.candidates.is_empty();
+                if exact_single_target && let Some(callee) = resolved_callee {
+                    if seen.insert((func.id.clone(), callee.clone(), call.site)) {
                         call_edges
                             .entry(func.id.clone())
                             .or_default()
                             .push((callee.clone(), call.site));
                         incoming_sites
-                            .entry(callee.clone())
+                            .entry(callee)
                             .or_default()
                             .push((func.id.clone(), call.site));
+                        site_is_tail.insert((func.id.clone(), call.site), call.tail);
                     }
                 } else {
-                    if let Some(callee) = call.target_function.as_ref() {
-                        indirect_targets.insert(callee.clone());
+                    if let Some(callee) = resolved_callee {
+                        indirect_targets.insert(callee);
                     }
                     for cand in &call.candidates {
                         address_taken.insert(cand.target);
-                        if let Some(target_fn) = cand.target_function.as_ref() {
-                            indirect_targets.insert(target_fn.clone());
+                        if let Some(target_fn) = cand
+                            .target_function
+                            .clone()
+                            .or_else(|| fn_by_addr.get(&cand.target).cloned())
+                        {
+                            indirect_targets.insert(target_fn);
                         }
                     }
                 }
@@ -1632,10 +1653,9 @@ fn collect_direct_call_graph(program: &ProgramCfg, explicit_root_addrs: &[u64]) 
         }
     }
     for edge in &program.calls {
-        if edge.direct && !edge.unresolved {
-            if let Some(callee) = edge.callee.as_ref()
-                && seen.insert((edge.caller.clone(), callee.clone(), edge.site.get()))
-            {
+        let exact_single_target = !edge.unresolved && !edge.heuristic && edge.candidates.is_empty();
+        if exact_single_target && let Some(callee) = edge.callee.as_ref() {
+            if seen.insert((edge.caller.clone(), callee.clone(), edge.site.get())) {
                 call_edges
                     .entry(edge.caller.clone())
                     .or_default()
@@ -1644,6 +1664,9 @@ fn collect_direct_call_graph(program: &ProgramCfg, explicit_root_addrs: &[u64]) 
                     .entry(callee.clone())
                     .or_default()
                     .push((edge.caller.clone(), edge.site.get()));
+                site_is_tail
+                    .entry((edge.caller.clone(), edge.site.get()))
+                    .or_insert(edge.tail);
             }
         } else {
             if let Some(callee) = edge.callee.as_ref() {
@@ -1656,11 +1679,18 @@ fn collect_direct_call_graph(program: &ProgramCfg, explicit_root_addrs: &[u64]) 
     }
 
     let explicit_set: BTreeSet<u64> = explicit_root_addrs.iter().copied().collect();
+    let exported_global_addrs: BTreeSet<u64> = image
+        .symbols
+        .iter()
+        .filter(|sym| sym.is_global && sym.canonical_address > 0)
+        .map(|sym| sym.canonical_address)
+        .collect();
     let mut external_or_root_ids: BTreeSet<FunctionId> =
         program.roots.iter().map(|r| r.function.clone()).collect();
     external_or_root_ids.extend(indirect_targets);
     for func in &program.functions {
         if explicit_set.contains(&func.address)
+            || exported_global_addrs.contains(&func.address)
             || address_taken.contains(&func.address)
             || !incoming_sites.contains_key(&func.id)
         {
@@ -1671,6 +1701,7 @@ fn collect_direct_call_graph(program: &ProgramCfg, explicit_root_addrs: &[u64]) 
     DirectCallGraph {
         call_edges,
         incoming_sites,
+        site_is_tail,
         external_or_root_ids,
     }
 }
@@ -1712,9 +1743,17 @@ fn compute_unique_entry_sp_offsets(
                 continue;
             };
             for insn in &func.cfg.graph[node].instructions {
-                if insn.is_call {
+                if let Some(&is_tail) = call_graph
+                    .site_is_tail
+                    .get(&(func.id.clone(), insn.address))
+                {
+                    let extra = if is_tail {
+                        0
+                    } else {
+                        return_address_push_bytes(image.arch)
+                    };
                     let delta = sp_depth_bytes(state.reg(image.arch, sp_reg), stack_top)
-                        .map(|d| d.saturating_add(return_address_push_bytes(image.arch)));
+                        .map(|d| d.saturating_add(extra));
                     call_sp_delta.insert((func.id.clone(), insn.address), delta);
                 }
                 if let Some(dec) = decoded_map.get(&insn.address) {
@@ -1784,6 +1823,7 @@ fn compute_unique_entry_sp_offsets(
 
 fn collect_pre_call_arg_states(
     program: &ProgramCfg,
+    call_graph: &DirectCallGraph,
     summaries: &BTreeMap<FunctionId, FunctionAiSummary>,
     entry_depths: &BTreeMap<FunctionId, u64>,
     stack_top: Option<u64>,
@@ -1815,7 +1855,10 @@ fn collect_pre_call_arg_states(
                 continue;
             };
             for insn in &func.cfg.graph[node].instructions {
-                if insn.is_call {
+                if call_graph
+                    .site_is_tail
+                    .contains_key(&(func.id.clone(), insn.address))
+                {
                     let mut args = Vec::with_capacity(arg_regs.len());
                     for &reg in &arg_regs {
                         let val = match state.reg(image.arch, reg) {
@@ -1861,6 +1904,7 @@ fn propagate_interprocedural_summaries(
     for _ in 0..MAX_INTERPROC_ROUNDS {
         let pre_call_args = collect_pre_call_arg_states(
             program,
+            call_graph,
             summaries,
             entry_depths,
             stack_top,
@@ -2049,7 +2093,7 @@ pub(crate) fn analyze_and_resolve_memory(
     }
 
     let stack_top = discover_stack_top(image, board);
-    let call_graph = collect_direct_call_graph(program, explicit_root_addrs);
+    let call_graph = collect_direct_call_graph(program, image, explicit_root_addrs);
     let entry_depths = compute_unique_entry_sp_offsets(
         program,
         &call_graph,

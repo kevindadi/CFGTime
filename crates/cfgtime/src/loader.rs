@@ -166,6 +166,8 @@ pub struct ImageSymbol {
     pub kind: SymbolKind,
     /// Section name, when known.
     pub section: Option<String>,
+    /// Whether the ELF symbol has global/weak external binding (`STB_GLOBAL` / `STB_WEAK`).
+    pub is_global: bool,
 }
 
 /// Loaded image.
@@ -504,6 +506,7 @@ pub fn load_from_bytes(bytes: &[u8], path: impl AsRef<Path>) -> Result<Image> {
             section: symbol
                 .section_index()
                 .and_then(|index| section_names.get(&index.0).cloned()),
+            is_global: symbol.is_global(),
         });
     }
 
@@ -789,6 +792,7 @@ fn synthesize_plt_symbols(
                     size: stub_size,
                     kind: SymbolKind::Text,
                     section: Some(section.name.clone()),
+                    is_global: true,
                 });
             }
             address = address.saturating_add(stub_size);
