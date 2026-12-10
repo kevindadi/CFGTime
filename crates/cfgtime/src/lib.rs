@@ -27,6 +27,7 @@ mod loop_bounds;
 mod multicore;
 pub mod origin;
 pub mod passes;
+mod pipeline_ai;
 pub mod ptpn_bridge;
 mod ras;
 pub mod rules;

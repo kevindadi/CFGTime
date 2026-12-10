@@ -247,6 +247,14 @@ pub(crate) struct MulticoreProfile {
     #[serde(default)]
     instruction_fetch_interference_cycles: u32,
     #[serde(default)]
+    bus_slot_cycles: Option<u32>,
+    #[serde(default)]
+    bus_slots_per_frame: Option<u32>,
+    #[serde(default)]
+    higher_priority_cores: Option<u32>,
+    #[serde(default)]
+    max_burst_transactions: Option<u32>,
+    #[serde(default)]
     confidence: Option<Confidence>,
     #[serde(default)]
     caveats: Vec<String>,
@@ -275,6 +283,22 @@ impl MulticoreProfile {
 
     pub(crate) fn instruction_fetch_interference_cycles(&self) -> u32 {
         self.instruction_fetch_interference_cycles
+    }
+
+    pub(crate) fn bus_slot_cycles(&self) -> Option<u32> {
+        self.bus_slot_cycles
+    }
+
+    pub(crate) fn bus_slots_per_frame(&self) -> Option<u32> {
+        self.bus_slots_per_frame
+    }
+
+    pub(crate) fn higher_priority_cores(&self) -> Option<u32> {
+        self.higher_priority_cores
+    }
+
+    pub(crate) fn max_burst_transactions(&self) -> Option<u32> {
+        self.max_burst_transactions
     }
 
     pub(crate) fn confidence(&self) -> Option<Confidence> {
@@ -1200,9 +1224,19 @@ pub(crate) struct WcetLoopBound {
     bound: u32,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum PipelineAnalysisMode {
+    #[default]
+    Concrete,
+    Abstract,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PipelineProfile {
+    #[serde(default)]
+    analysis: PipelineAnalysisMode,
     #[serde(default = "default_issue_width")]
     issue_width: u32,
     #[serde(default)]
@@ -1220,6 +1254,10 @@ pub(crate) struct PipelineProfile {
 }
 
 impl PipelineProfile {
+    pub(crate) fn analysis_mode(&self) -> PipelineAnalysisMode {
+        self.analysis
+    }
+
     pub(crate) fn issue_width(&self) -> u32 {
         self.issue_width
     }
@@ -2025,9 +2063,12 @@ impl BoardProfile {
                 "board profile multicore requires schema_version 2".to_owned(),
             ));
         }
-        if multicore.model != "access-budget" {
+        if !matches!(
+            multicore.model.as_str(),
+            "access-budget" | "tdma" | "round-robin" | "fixed-priority"
+        ) {
             return Err(Error::Config(format!(
-                "board profile multicore.model must be \"access-budget\", not {:?}",
+                "board profile multicore.model must be \"access-budget\", \"tdma\", \"round-robin\", or \"fixed-priority\", not {:?}",
                 multicore.model
             )));
         }
@@ -2041,6 +2082,48 @@ impl BoardProfile {
                 "board profile multicore.core_id {} is outside 0..{}",
                 multicore.core_id, multicore.cores
             )));
+        }
+        if matches!(
+            multicore.model.as_str(),
+            "tdma" | "round-robin" | "fixed-priority"
+        ) {
+            let slot = multicore.bus_slot_cycles.ok_or_else(|| {
+                Error::Config(format!(
+                    "board profile multicore.model {:?} requires bus_slot_cycles >= 1",
+                    multicore.model
+                ))
+            })?;
+            if slot == 0 {
+                return Err(Error::Config(
+                    "board profile multicore.bus_slot_cycles must be at least 1".to_owned(),
+                ));
+            }
+        }
+        if multicore.model == "tdma"
+            && let Some(slots) = multicore.bus_slots_per_frame
+            && slots < multicore.cores
+        {
+            return Err(Error::Config(format!(
+                "board profile multicore.bus_slots_per_frame ({slots}) must be >= cores ({})",
+                multicore.cores
+            )));
+        }
+        if multicore.model == "fixed-priority" {
+            if let Some(higher) = multicore.higher_priority_cores
+                && higher >= multicore.cores
+            {
+                return Err(Error::Config(format!(
+                    "board profile multicore.higher_priority_cores ({higher}) must be < cores ({})",
+                    multicore.cores
+                )));
+            }
+            if let Some(burst) = multicore.max_burst_transactions
+                && burst == 0
+            {
+                return Err(Error::Config(
+                    "board profile multicore.max_burst_transactions must be at least 1".to_owned(),
+                ));
+            }
         }
         for caveat in &multicore.caveats {
             validate_text("multicore.caveats", caveat)?;

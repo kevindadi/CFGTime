@@ -16,6 +16,10 @@ path = "src/main.rs"
 name = "cfgtime-bench"
 path = "src/bin/cfgtime-bench.rs"
 
+[features]
+default = []
+highs = ["good_lp/highs"]
+
 [dependencies]
 anyhow = "1"
 capstone = { version = "0.14", default-features = false, features = ["std", "full", "arch_arm64", "arch_riscv", "arch_x86"] }

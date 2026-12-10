@@ -53,7 +53,15 @@ use crate::wcet::{
 };
 
 pub(crate) const MODEL_NAME: &str = "cfg-ipet";
+#[cfg(feature = "highs")]
+const SOLVER_NAME: &str = "highs";
+#[cfg(not(feature = "highs"))]
 const SOLVER_NAME: &str = "microlp";
+
+#[cfg(feature = "highs")]
+use good_lp::highs as ipet_solver;
+#[cfg(not(feature = "highs"))]
+use good_lp::microlp as ipet_solver;
 const MAX_MODEL_VARIABLES: usize = 500_000;
 const MAX_PARTITION_BLOCKS: usize = 4096;
 const MAX_PARTITION_REGIONS: u32 = 512;
@@ -655,7 +663,7 @@ fn solve_bcet_ipet(
     ));
     let solution = vars
         .minimise(min_objective.clone())
-        .using(good_lp::microlp)
+        .using(ipet_solver)
         .with_all(model_constraints)
         .solve()
         .ok()?;
@@ -1056,7 +1064,7 @@ fn solve_function(
     {
         return Err(IpetError::Unknown("ipet-model-too-large".to_owned()));
     }
-    let model = vars.maximise(objective.clone()).using(good_lp::microlp);
+    let model = vars.maximise(objective.clone()).using(ipet_solver);
     let solution = model
         .with_all(model_constraints)
         .solve()
@@ -1125,8 +1133,14 @@ fn solve_function(
 }
 
 fn apply_pipeline_fallback(outcome: &mut IpetOutcome, program: &ProgramCfg) {
-    if outcome.solution.pipeline_model.is_none() && program.pipeline.is_some() {
-        outcome.solution.pipeline_model = Some("edge-context".to_owned());
+    if outcome.solution.pipeline_model.is_none()
+        && let Some(pipeline) = &program.pipeline
+    {
+        outcome.solution.pipeline_model = Some(if pipeline.model == "in-order-abstract" {
+            "in-order-abstract".to_owned()
+        } else {
+            "edge-context".to_owned()
+        });
     }
 }
 
@@ -2139,7 +2153,7 @@ fn solve_simple_ipet(
         scope,
         &mut vars,
     ));
-    let model = vars.maximise(objective.clone()).using(good_lp::microlp);
+    let model = vars.maximise(objective.clone()).using(ipet_solver);
     let solution = model
         .with_all(model_constraints)
         .solve()
@@ -3984,7 +3998,7 @@ fn solve_function_with_automata(
         return Err(IpetError::Unknown("ipet-model-too-large".to_owned()));
     }
 
-    let model = vars.maximise(objective.clone()).using(good_lp::microlp);
+    let model = vars.maximise(objective.clone()).using(ipet_solver);
     let solution = model
         .with_all(constraints)
         .solve()
@@ -6370,7 +6384,7 @@ fn solve_function_with_cross_function_automata(
         return Err(IpetError::Unknown("ipet-model-too-large".to_owned()));
     }
 
-    let problem = vars.maximise(objective.clone()).using(good_lp::microlp);
+    let problem = vars.maximise(objective.clone()).using(ipet_solver);
     let solution = problem
         .with_all(constraints)
         .solve()
@@ -8480,7 +8494,7 @@ fn solve_function_with_state_products(
     let exit_solve = branch_interproc.is_some() && entry_prediction.is_some();
     let exit_vars = exit_solve.then(|| vars.clone());
     let exit_constraints = exit_solve.then(|| constraints.clone());
-    let problem = vars.maximise(objective.clone()).using(good_lp::microlp);
+    let problem = vars.maximise(objective.clone()).using(ipet_solver);
     let solution = problem
         .with_all(constraints)
         .solve()
@@ -8516,7 +8530,7 @@ fn solve_function_with_state_products(
             let solution = match exit_vars
                 .clone()
                 .maximise(objective.clone())
-                .using(good_lp::microlp)
+                .using(ipet_solver)
                 .with_all(constraints)
                 .solve()
             {
@@ -8621,7 +8635,14 @@ fn solve_function_with_state_products(
             cache_model: (!models.is_empty()).then(|| "state-product".to_owned()),
             cache_conflicts: None,
             cache_ccg: None,
-            pipeline_model: pipeline_model.map(|_| "state-product".to_owned()),
+            pipeline_model: pipeline_model.map(|model| {
+                if model.is_abstract() {
+                    "in-order-abstract"
+                } else {
+                    "state-product"
+                }
+                .to_owned()
+            }),
             branch_model: branch.map(|_| {
                 if branch_interproc.is_some() {
                     "interprocedural-state-product"

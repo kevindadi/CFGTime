@@ -362,8 +362,8 @@ pub struct InstructionCost {
 /// are removed, so `PipelineState::default()` is the all-ready state.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct PipelineState {
-    resource_free: BTreeMap<String, Vec<u32>>,
-    register_ready: BTreeMap<capstone::RegId, u32>,
+    pub(crate) resource_free: BTreeMap<String, Vec<u32>>,
+    pub(crate) register_ready: BTreeMap<capstone::RegId, u32>,
 }
 
 impl PipelineState {
@@ -382,31 +382,32 @@ impl PipelineState {
     }
 }
 
-struct PipelineSchedule {
-    cost: CostRange,
-    exit_state: PipelineState,
+pub(crate) struct PipelineSchedule {
+    pub(crate) cost: CostRange,
+    pub(crate) exit_state: PipelineState,
     unknown: Vec<(String, u64)>,
 }
 
 /// Precomputed cost and exit state for one pipeline entry state.
 #[derive(Clone, Debug)]
 pub(crate) struct PipelineStateTransition {
-    cost_max: f64,
-    exit: PipelineState,
+    pub(crate) cost_max: f64,
+    pub(crate) exit: PipelineState,
 }
 
 /// Precomputed pipeline states for one basic block.
 #[derive(Clone, Debug)]
 pub(crate) struct PipelineBlockModel {
-    default_cost: f64,
-    states: BTreeMap<PipelineState, PipelineStateTransition>,
+    pub(crate) default_cost: f64,
+    pub(crate) states: BTreeMap<PipelineState, PipelineStateTransition>,
 }
 
 /// Full inter-block pipeline state table for one function.
 #[derive(Clone, Debug)]
 pub(crate) struct PipelineFunctionModel {
-    entry_state: PipelineState,
-    blocks: BTreeMap<u64, PipelineBlockModel>,
+    pub(crate) entry_state: PipelineState,
+    pub(crate) abstract_joined: bool,
+    pub(crate) blocks: BTreeMap<u64, PipelineBlockModel>,
 }
 
 impl PipelineFunctionModel {
@@ -426,8 +427,17 @@ impl PipelineFunctionModel {
         address: u64,
         state: &PipelineState,
     ) -> Option<(f64, PipelineState)> {
+        if self.abstract_joined {
+            let block = self.blocks.get(&address)?;
+            return Some((block.default_cost, PipelineState::default()));
+        }
         let transition = self.blocks.get(&address)?.states.get(state)?;
         Some((transition.cost_max, transition.exit.clone()))
+    }
+
+    /// Returns whether this model uses the converged abstract envelope domain.
+    pub(crate) fn is_abstract(&self) -> bool {
+        self.abstract_joined
     }
 }
 
@@ -562,6 +572,16 @@ fn simple_memory_address(access: &MemoryAccess) -> Option<(StoreAddress, u8)> {
 
 /// Upper bound on per-function pipeline state entries.
 const MAX_PIPELINE_STATES: usize = 100_000;
+
+pub(crate) fn pipeline_schedule_block(
+    profile: &BoardProfile,
+    model: TimingModel,
+    pipeline: &crate::board_profile::PipelineProfile,
+    instructions: &[&DecodedInsn],
+    entry: &PipelineState,
+) -> PipelineSchedule {
+    pipeline_schedule(profile, model, pipeline, instructions, entry)
+}
 
 #[allow(
     clippy::cast_possible_truncation,
@@ -1005,6 +1025,9 @@ impl TimingCostModel {
         let Some(pipeline) = self.active_pipeline() else {
             return vec![None; edges.len()];
         };
+        if pipeline.analysis_mode() == crate::board_profile::PipelineAnalysisMode::Abstract {
+            return vec![None; edges.len()];
+        }
         let instructions_by_block: Vec<Vec<&DecodedInsn>> = blocks
             .iter()
             .map(|block| {
@@ -1076,6 +1099,14 @@ impl TimingCostModel {
     ) -> Option<PipelineFunctionModel> {
         let profile = self.profile.as_ref()?;
         let pipeline = self.active_pipeline()?;
+        if pipeline.analysis_mode() == crate::board_profile::PipelineAnalysisMode::Abstract {
+            return Some(
+                crate::pipeline_ai::analyze_function_abstract(
+                    profile, self.model, pipeline, decoded, blocks, edges, entry,
+                )
+                .model,
+            );
+        }
         let block_by_address: BTreeMap<u64, &crate::cfg::CfgBlockDraft> =
             blocks.iter().map(|block| (block.address, block)).collect();
         block_by_address.get(&entry)?;
@@ -1160,8 +1191,30 @@ impl TimingCostModel {
         }
         Some(PipelineFunctionModel {
             entry_state,
+            abstract_joined: false,
             blocks: models,
         })
+    }
+
+    /// Computes abstract pipeline block cost intervals and state model when
+    /// `pipeline.analysis == "abstract"`.
+    #[must_use]
+    pub(crate) fn abstract_pipeline_envelope(
+        &self,
+        decoded: &[DecodedInsn],
+        blocks: &[crate::cfg::CfgBlockDraft],
+        edges: &[crate::cfg::CfgEdgeDraft],
+        entry: u64,
+    ) -> Option<(PipelineFunctionModel, BTreeMap<u64, CostRange>)> {
+        let profile = self.profile.as_ref()?;
+        let pipeline = self.active_pipeline()?;
+        if pipeline.analysis_mode() != crate::board_profile::PipelineAnalysisMode::Abstract {
+            return None;
+        }
+        let result = crate::pipeline_ai::analyze_function_abstract(
+            profile, self.model, pipeline, decoded, blocks, edges, entry,
+        );
+        Some((result.model, result.block_costs))
     }
 
     /// Active board-profile pipeline, if the timing model supports it.
@@ -1176,7 +1229,13 @@ impl TimingCostModel {
     /// CFG pipeline metadata name for the selected timing model.
     #[must_use]
     pub(crate) fn pipeline_model_name(&self) -> String {
-        format!("{}-resource-dependency-model", self.model.id())
+        if self.active_pipeline().is_some_and(|pipeline| {
+            pipeline.analysis_mode() == crate::board_profile::PipelineAnalysisMode::Abstract
+        }) {
+            "in-order-abstract".to_owned()
+        } else {
+            format!("{}-resource-dependency-model", self.model.id())
+        }
     }
 
     /// CFG edge-context pipeline metadata name for the selected timing model.
@@ -1512,8 +1571,9 @@ impl TimingCostModel {
             ));
         }
         let statistical_profile = self.profile.as_ref().is_some_and(|profile| {
-            profile.pipeline().is_some()
-                || profile.branch_prediction().is_some()
+            profile.pipeline().is_some_and(|pipeline| {
+                pipeline.analysis_mode() != crate::board_profile::PipelineAnalysisMode::Abstract
+            }) || profile.branch_prediction().is_some()
                 || profile.branch_target_buffer().is_some()
                 || profile.return_address_stack().is_some()
         });
@@ -1600,77 +1660,7 @@ impl TimingCostModel {
                 );
             }
             if let Some(pipeline) = profile.pipeline() {
-                caveats.retain(|caveat| {
-                    !caveat.contains("Load/store and branch penalties are table-based")
-                        && !caveat.contains("additive per-instruction upper bounds")
-                });
-                if self.model.is_bounded_abstract() {
-                    caveats.push(
-                        "Board-profile pipeline scheduling replaces the additive bounded timing table for block costs. The pipeline-aware result is statistical, is not a safe upper bound, and is rejected by --require-safe."
-                            .to_owned(),
-                    );
-                }
-                caveats.push(
-                    "Board-profile pipeline block costs use an in-order resource/dependency model. IPET builds a per-function state table from ready registers and resources at function entry and charges the state-dependent block cost; call-return edges reset the modeled state. Memory dependencies, speculative/out-of-order execution, cross-block co-issue and non-IPET inter-block state are not modeled. The model remains statistical."
-                        .to_owned(),
-                );
-                if pipeline.register_file().is_some() {
-                    caveats.push(
-                        "Register-file ports are budgeted at issue from Capstone's explicit and implicit read/write register sets. An instruction that exceeds one cycle's ports occupies consecutive exclusive issue cycles; port cycles are not added to execution latency. Writeback-cycle contention, banked/FP/vector register files and cross-block port state are not modeled."
-                            .to_owned(),
-                    );
-                } else {
-                    caveats.push(
-                        "Register-file port limits are not modeled; add [pipeline.register_file] to enable issue-cycle read/write port budgets."
-                            .to_owned(),
-                    );
-                }
-                if pipeline.forwarding().is_some() {
-                    caveats.push(
-                        "Data forwarding is modeled by making a register producer's value readable after its configured forwarding latency while its execution still completes at full latency. Forwarding-network arbitration, partial bypass paths, writeback ordering/WAW effects and cross-block forwarding are not modeled; block boundaries wait for full completion."
-                            .to_owned(),
-                    );
-                } else {
-                    caveats.push(
-                        "Data forwarding is not modeled; consumers wait for the producer's full result latency. Add [pipeline.forwarding] to enable bypass latencies."
-                            .to_owned(),
-                    );
-                }
-                if pipeline.store_forwarding().is_some() {
-                    caveats.push(
-                        "Store-to-load forwarding is modeled within one basic block for exactly matching base-plus-displacement or absolute addresses and equal access widths. The newest overlapping store must be an exact match, older than the load's issue cycle and still in the configured store buffer; a newer partial-overlap store blocks forwarding. Unknown, indexed or multi-access stores and barriers clear the buffer; writes to address registers invalidate matching entries. Store-buffer drain/age, partial-overlap and distinct-symbolic-alias forwarding, cross-block forwarding and suppression of cache/data-memory penalties are not modeled."
-                            .to_owned(),
-                    );
-                } else {
-                    caveats.push(
-                        "Store-to-load forwarding is not modeled; loads use their full latency. Add [pipeline.store_forwarding] to enable block-local store-buffer forwarding."
-                            .to_owned(),
-                    );
-                }
-                if pipeline.issue_width() > 1 {
-                    caveats.push(
-                        "Per-instruction fetch wait states are summed and are not reduced by co-issue; fetch bandwidth is not modeled."
-                            .to_owned(),
-                    );
-                }
-                if pipeline.issue_width() > 1 && pipeline.resources().is_empty() {
-                    caveats.push(
-                        "Pipeline issue_width > 1 without [pipeline.resources] only co-issues instructions whose resource names differ; each resource name still has one unit."
-                            .to_owned(),
-                    );
-                }
-                if pipeline.instruction_override_count() == 0 {
-                    caveats.push(
-                        "Pipeline class defaults are generic in-order presets, not verified target-core timings; provide [pipeline.instructions] overrides from the core manual or measurements."
-                            .to_owned(),
-                    );
-                }
-                if profile.instruction_cost_override_count() > 0 {
-                    caveats.push(
-                        "instruction_costs overrides are not added to pipeline block costs; use pipeline.instructions to override latency, occupancy or resources."
-                            .to_owned(),
-                    );
-                }
+                append_pipeline_caveats(&mut caveats, self.model, profile, pipeline);
             }
             if profile.instruction_cache().is_some() {
                 caveats.push(
@@ -1680,6 +1670,94 @@ impl TimingCostModel {
             }
         }
         caveats
+    }
+}
+
+fn append_pipeline_caveats(
+    caveats: &mut Vec<String>,
+    model: TimingModel,
+    profile: &BoardProfile,
+    pipeline: &crate::board_profile::PipelineProfile,
+) {
+    caveats.retain(|caveat| {
+        !caveat.contains("Load/store and branch penalties are table-based")
+            && !caveat.contains("additive per-instruction upper bounds")
+    });
+    let abstract_mode =
+        pipeline.analysis_mode() == crate::board_profile::PipelineAnalysisMode::Abstract;
+    if model.is_bounded_abstract() && !abstract_mode {
+        caveats.push(
+            "Board-profile pipeline scheduling replaces the additive bounded timing table for block costs. The pipeline-aware result is statistical, is not a safe upper bound, and is rejected by --require-safe."
+                .to_owned(),
+        );
+    }
+    if abstract_mode {
+        caveats.push(
+            "Board-profile pipeline scheduling uses the monotonic in-order abstract envelope domain (Lower/Upper ready-time join across CFG edges); call-return edges reset pipeline state."
+                .to_owned(),
+        );
+    } else {
+        caveats.push(
+            "Board-profile pipeline block costs use an in-order resource/dependency model. IPET builds a per-function state table from ready registers and resources at function entry and charges the state-dependent block cost; call-return edges reset the modeled state. Memory dependencies, speculative/out-of-order execution, cross-block co-issue and non-IPET inter-block state are not modeled. The model remains statistical."
+                .to_owned(),
+        );
+    }
+    if pipeline.register_file().is_some() {
+        caveats.push(
+            "Register-file ports are budgeted at issue from Capstone's explicit and implicit read/write register sets. An instruction that exceeds one cycle's ports occupies consecutive exclusive issue cycles; port cycles are not added to execution latency. Writeback-cycle contention, banked/FP/vector register files and cross-block port state are not modeled."
+                .to_owned(),
+        );
+    } else {
+        caveats.push(
+            "Register-file port limits are not modeled; add [pipeline.register_file] to enable issue-cycle read/write port budgets."
+                .to_owned(),
+        );
+    }
+    if pipeline.forwarding().is_some() {
+        caveats.push(
+            "Data forwarding is modeled by making a register producer's value readable after its configured forwarding latency while its execution still completes at full latency. Forwarding-network arbitration, partial bypass paths, writeback ordering/WAW effects and cross-block forwarding are not modeled; block boundaries wait for full completion."
+                .to_owned(),
+        );
+    } else {
+        caveats.push(
+            "Data forwarding is not modeled; consumers wait for the producer's full result latency. Add [pipeline.forwarding] to enable bypass latencies."
+                .to_owned(),
+        );
+    }
+    if pipeline.store_forwarding().is_some() {
+        caveats.push(
+            "Store-to-load forwarding is modeled within one basic block for exactly matching base-plus-displacement or absolute addresses and equal access widths. The newest overlapping store must be an exact match, older than the load's issue cycle and still in the configured store buffer; a newer partial-overlap store blocks forwarding. Unknown, indexed or multi-access stores and barriers clear the buffer; writes to address registers invalidate matching entries. Store-buffer drain/age, partial-overlap and distinct-symbolic-alias forwarding, cross-block forwarding and suppression of cache/data-memory penalties are not modeled."
+                .to_owned(),
+        );
+    } else {
+        caveats.push(
+            "Store-to-load forwarding is not modeled; loads use their full latency. Add [pipeline.store_forwarding] to enable block-local store-buffer forwarding."
+                .to_owned(),
+        );
+    }
+    if pipeline.issue_width() > 1 {
+        caveats.push(
+            "Per-instruction fetch wait states are summed and are not reduced by co-issue; fetch bandwidth is not modeled."
+                .to_owned(),
+        );
+    }
+    if pipeline.issue_width() > 1 && pipeline.resources().is_empty() {
+        caveats.push(
+            "Pipeline issue_width > 1 without [pipeline.resources] only co-issues instructions whose resource names differ; each resource name still has one unit."
+                .to_owned(),
+        );
+    }
+    if pipeline.instruction_override_count() == 0 {
+        caveats.push(
+            "Pipeline class defaults are generic in-order presets, not verified target-core timings; provide [pipeline.instructions] overrides from the core manual or measurements."
+                .to_owned(),
+        );
+    }
+    if profile.instruction_cost_override_count() > 0 {
+        caveats.push(
+            "instruction_costs overrides are not added to pipeline block costs; use pipeline.instructions to override latency, occupancy or resources."
+                .to_owned(),
+        );
     }
 }
 

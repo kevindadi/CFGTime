@@ -11,6 +11,7 @@
 //! registry, this metadata becomes the scheduler input without changing the
 //! public identifiers.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use crate::analysis::PathAnalysis;
@@ -132,7 +133,13 @@ pub const BUILTIN_PASSES: &[PassInfo] = &[
         title: "ELF loading, function discovery and CFG recovery",
         kind: PassKind::Frontend,
         requires: &[],
-        provides: &["ir.functions", "ir.cfg", "ir.roots", "ir.calls"],
+        provides: &[
+            "ir.functions",
+            "ir.cfg",
+            "ir.roots",
+            "ir.calls",
+            "ir.instructions",
+        ],
         soundness: Soundness::ModelOnly,
     },
     PassInfo {
@@ -177,18 +184,50 @@ pub const BUILTIN_PASSES: &[PassInfo] = &[
     },
     PassInfo {
         id: "analysis.multicore",
-        title: "Multicore access-budget interference",
+        title: "Multicore access-budget and bus-arbitration interference",
         kind: PassKind::Analysis,
         requires: &["ir.cfg", "timing.block-costs"],
         provides: &["analysis.multicore"],
         soundness: Soundness::ModelDependent,
     },
     PassInfo {
+        id: "analysis.value-ai",
+        title: "Binary strided-interval value and stack-frame abstract interpretation",
+        kind: PassKind::Analysis,
+        requires: &["ir.functions", "ir.cfg", "ir.instructions"],
+        provides: &["analysis.value-ai", "analysis.constraints"],
+        soundness: Soundness::SafeUpperBound,
+    },
+    PassInfo {
+        id: "analysis.crpd",
+        title: "Preemption cache-related delay (ECB/UCB CRPD) quantification",
+        kind: PassKind::Analysis,
+        requires: &["ir.cfg"],
+        provides: &["analysis.crpd"],
+        soundness: Soundness::ModelDependent,
+    },
+    PassInfo {
+        id: "analysis.stack-usage",
+        title: "Interprocedural call-stack frame depth bound analysis",
+        kind: PassKind::Analysis,
+        requires: &["ir.functions", "ir.cfg", "ir.calls"],
+        provides: &["analysis.stack-usage"],
+        soundness: Soundness::ModelDependent,
+    },
+    PassInfo {
+        id: "analysis.async-steps",
+        title: "Rust async / Embassy Future::poll discriminant state decomposition",
+        kind: PassKind::Analysis,
+        requires: &["ir.functions", "ir.cfg", "ir.roots"],
+        provides: &["analysis.async-steps"],
+        soundness: Soundness::ModelOnly,
+    },
+    PassInfo {
         id: "flow.facts",
         title: "Loop bounds, inferred counts, context and infeasible-path facts",
         kind: PassKind::Analysis,
         requires: &["ir.cfg"],
-        provides: &["flow.facts"],
+        provides: &["flow.facts", "analysis.constraints"],
         soundness: Soundness::ModelDependent,
     },
     PassInfo {
@@ -276,6 +315,20 @@ pub fn plan(profile: Option<&BoardProfile>, path_analysis: PathAnalysis) -> Vec<
                     "no [multicore] section in the board profile",
                     "[multicore] is present in the board profile",
                 ),
+                "analysis.value-ai" => (
+                    PassStatus::Enabled,
+                    "runs on analyzed binary functions for stack/branch recovery",
+                ),
+                "analysis.crpd" => optional(
+                    profile.is_some_and(|profile| {
+                        profile.instruction_cache().is_some() || profile.data_cache().is_some()
+                    }),
+                    "no [instruction_cache] or [data_cache] section in the board profile",
+                    "[instruction_cache] or [data_cache] enables ECB/UCB CRPD calculation",
+                ),
+                "analysis.stack-usage" | "analysis.async-steps" => {
+                    (PassStatus::Enabled, "runs across recovered program CFG")
+                }
                 "flow.facts" => optional(
                     profile.is_some_and(|profile| profile.wcet().is_some()),
                     "no [wcet] section in the board profile",
@@ -386,9 +439,95 @@ fn join_or_dash(items: &[&str]) -> String {
     }
 }
 
+/// Recorded execution status of one pass during an analysis run (`M1.1`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PassExecutionRecord {
+    /// Pass identifier from [`BUILTIN_PASSES`].
+    pub id: &'static str,
+    /// Soundness claim declared by the pass.
+    pub soundness: Soundness,
+    /// Whether the pass executed or was skipped.
+    pub status: PassStatus,
+    /// Board-profile configuration hash (when a profile is present).
+    pub config_hash: Option<String>,
+    /// Facts provided when the pass executed.
+    pub provided_facts: Vec<&'static str>,
+}
+
+/// Typed fact-dependency and audit context enforcing [`BUILTIN_PASSES`] DAG order.
+#[derive(Clone, Debug, Default)]
+pub struct PassContext {
+    config_hash: Option<String>,
+    available_facts: BTreeSet<&'static str>,
+    records: Vec<PassExecutionRecord>,
+}
+
+impl PassContext {
+    /// Creates an empty pass execution context with an optional profile hash.
+    #[must_use]
+    pub fn new(config_hash: Option<String>) -> Self {
+        Self {
+            config_hash,
+            available_facts: BTreeSet::new(),
+            records: Vec::new(),
+        }
+    }
+
+    /// Validates dependencies (when `executed == true`), updates available
+    /// facts, and records execution metadata for `pass_id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `pass_id` is unknown or an executed pass lacks a
+    /// required upstream fact.
+    pub fn record_pass(&mut self, pass_id: &'static str, executed: bool) -> Result<(), String> {
+        let info = BUILTIN_PASSES
+            .iter()
+            .find(|info| info.id == pass_id)
+            .ok_or_else(|| format!("unknown analysis pass id: {pass_id}"))?;
+        let mut provided_facts = Vec::new();
+        let status = if executed {
+            for &req in info.requires {
+                if !self.available_facts.contains(req) {
+                    return Err(format!(
+                        "pass '{pass_id}' executed before required fact '{req}' was provided"
+                    ));
+                }
+            }
+            for &fact in info.provides {
+                self.available_facts.insert(fact);
+                provided_facts.push(fact);
+            }
+            PassStatus::Enabled
+        } else {
+            PassStatus::Disabled
+        };
+        self.records.push(PassExecutionRecord {
+            id: info.id,
+            soundness: info.soundness,
+            status,
+            config_hash: self.config_hash.clone(),
+            provided_facts,
+        });
+        Ok(())
+    }
+
+    /// Returns true if `fact` has been produced by an earlier executed pass.
+    #[must_use]
+    pub fn has_fact(&self, fact: &str) -> bool {
+        self.available_facts.contains(fact)
+    }
+
+    /// Returns the chronological pass audit records.
+    #[must_use]
+    pub fn records(&self) -> &[PassExecutionRecord] {
+        &self.records
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{BUILTIN_PASSES, PassStatus, plan};
+    use super::{BUILTIN_PASSES, PassContext, PassStatus, plan};
     use crate::analysis::PathAnalysis;
     use crate::board_profile::BoardProfile;
 
@@ -515,5 +654,32 @@ auto_loop_bounds = false
                 .expect("descriptor");
             assert_eq!(pass.status, PassStatus::Disabled, "{id}");
         }
+    }
+
+    #[test]
+    fn pass_context_enforces_dag_dependencies_and_tracks_facts() {
+        let mut bad = PassContext::new(Some("sha256:test".to_owned()));
+        let err = bad
+            .record_pass("wcet.ipet", true)
+            .expect_err("wcet.ipet requires upstream facts");
+        assert!(err.contains("required fact"));
+
+        let mut ctx = PassContext::new(Some("sha256:test".to_owned()));
+        for pass_id in [
+            "frontend.cfg-recovery",
+            "analysis.value-ai",
+            "timing.instruction-cost",
+            "analysis.instruction-cache",
+            "analysis.crpd",
+            "flow.facts",
+            "wcet.ipet",
+            "system.layered-model",
+        ] {
+            ctx.record_pass(pass_id, true)
+                .unwrap_or_else(|e| panic!("unexpected error on {pass_id}: {e}"));
+        }
+        assert!(ctx.has_fact("wcet.ilp-model"));
+        assert!(ctx.has_fact("analysis.crpd"));
+        assert_eq!(ctx.records().len(), 8);
     }
 }

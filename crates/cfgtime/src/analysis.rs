@@ -1399,9 +1399,21 @@ impl<'a> Analyzer<'a> {
         let pipeline_stalls = self.timing.as_ref().map_or_else(Vec::new, |model| {
             model.pipeline_edge_stalls(&decoded_sorted, &block_drafts, &edge_drafts)
         });
-        let pipeline_states = self.timing.as_ref().and_then(|model| {
-            model.pipeline_state_model(&decoded_sorted, &block_drafts, &edge_drafts, start)
+        let abstract_pipeline = self.timing.as_ref().and_then(|model| {
+            model.abstract_pipeline_envelope(&decoded_sorted, &block_drafts, &edge_drafts, start)
         });
+        let pipeline_states = if let Some((model, ref block_costs)) = abstract_pipeline {
+            for block in &mut block_drafts {
+                if let Some(&cost) = block_costs.get(&block.address) {
+                    block.cycles = Some(cost);
+                }
+            }
+            Some(model)
+        } else {
+            self.timing.as_ref().and_then(|model| {
+                model.pipeline_state_model(&decoded_sorted, &block_drafts, &edge_drafts, start)
+            })
+        };
         let pipeline_edges = edge_drafts
             .iter()
             .zip(pipeline_stalls)
@@ -3363,6 +3375,8 @@ impl<'a> Analyzer<'a> {
         let board_profile = self.timing.as_ref().and_then(TimingCostModel::profile);
         program_cfg.system_model =
             crate::system_model::analyze(&program_cfg, board_profile).map_err(Error::Config)?;
+        audit_executed_passes(&program_cfg, board_profile, self.options.path_analysis)
+            .map_err(Error::Config)?;
         if self.options.require_safe {
             enforce_safe_wcet(&program_cfg)?;
         }
@@ -3452,13 +3466,23 @@ impl<'a> Analyzer<'a> {
         if let Some(timing) = &self.timing
             && timing.active_pipeline().is_some()
         {
+            let is_abstract = timing.active_pipeline().is_some_and(|pipeline| {
+                pipeline.analysis_mode() == crate::board_profile::PipelineAnalysisMode::Abstract
+            });
             program.pipeline = Some(cfg::CfgPipelineInfo {
-                model: timing.pipeline_edge_model_name(),
+                model: if is_abstract {
+                    timing.pipeline_model_name()
+                } else {
+                    timing.pipeline_edge_model_name()
+                },
                 edges: pipeline_edges,
-                caveats: vec![
+                caveats: vec![if is_abstract {
+                    "In-order pipeline scheduling uses the monotonic abstract Lower/Upper envelope domain; block bounds incorporate converged cross-block hazard delays and call-return edges reset pipeline state."
+                        .to_owned()
+                } else {
                     "Pipeline edge stalls are a fallback for IPET functions where the full inter-block state product is unavailable. IPET propagates the full resource/register pipeline state from function entry through the CFG when a state table is available; call-return edges reset the modeled state and memory dependencies are not propagated."
-                        .to_owned(),
-                ],
+                        .to_owned()
+                }],
             });
         }
         program
@@ -3993,6 +4017,46 @@ fn frequency_only_timing_info(frequency_hz: Option<u64>) -> TimingInfo {
 #[allow(clippy::too_many_lines)]
 pub(crate) fn is_timing_model_certifiable(program: &cfg::ProgramCfg) -> bool {
     enforce_timing_safety(program).is_ok()
+}
+
+fn audit_executed_passes(
+    program: &cfg::ProgramCfg,
+    board_profile: Option<&BoardProfile>,
+    path_analysis: PathAnalysis,
+) -> std::result::Result<(), String> {
+    let config_hash = board_profile.and_then(|profile| profile.sha256().map(str::to_owned));
+    let mut ctx = crate::passes::PassContext::new(config_hash);
+    ctx.record_pass("frontend.cfg-recovery", true)?;
+    ctx.record_pass("analysis.value-ai", true)?;
+    ctx.record_pass("timing.instruction-cost", program.timing.is_some())?;
+    ctx.record_pass("analysis.instruction-cache", program.cache.is_some())?;
+    ctx.record_pass("analysis.data-cache", program.data_cache.is_some())?;
+    ctx.record_pass(
+        "analysis.branch-prediction",
+        program.branch_prediction.is_some(),
+    )?;
+    ctx.record_pass("analysis.data-memory", program.data_memory.is_some())?;
+    ctx.record_pass("analysis.multicore", program.multicore.is_some())?;
+    ctx.record_pass("flow.facts", program.wcet.is_some())?;
+    ctx.record_pass(
+        "flow.auto-loop-bounds",
+        board_profile
+            .and_then(BoardProfile::wcet)
+            .is_some_and(crate::board_profile::WcetProfile::auto_loop_bounds),
+    )?;
+    ctx.record_pass(
+        "wcet.longest-path",
+        program.wcet.is_some() && path_analysis == PathAnalysis::LongestPath,
+    )?;
+    ctx.record_pass(
+        "wcet.ipet",
+        program.wcet.is_some() && path_analysis == PathAnalysis::Ipet,
+    )?;
+    ctx.record_pass("analysis.async-steps", program.async_poll.is_some())?;
+    ctx.record_pass("analysis.crpd", program.crpd.is_some())?;
+    ctx.record_pass("analysis.stack-usage", program.stack_usage.is_some())?;
+    ctx.record_pass("system.layered-model", program.system_model.is_some())?;
+    Ok(())
 }
 
 fn enforce_safe_wcet(program: &cfg::ProgramCfg) -> Result<()> {
