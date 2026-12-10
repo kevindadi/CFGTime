@@ -12,9 +12,9 @@ use cfgtime_schema::{Addr, CostRange, Diagnostic, FunctionId, SourceLoc};
 use petgraph::visit::EdgeRef;
 
 use crate::cfg::{
-    CFG_SCHEMA_VERSION, CfgBlock, CfgBranchPredictionInfo, CfgBtbInfo, CfgCacheInfo,
-    CfgCachePersistenceInfo, CfgCallEdge, CfgCallSite, CfgConcurrencyKind, CfgCrpdInfo,
-    CfgDataCacheInfo, CfgDataMemoryInfo, CfgFunction, CfgFunctionWcet, CfgInstruction,
+    CFG_SCHEMA_VERSION, CfgAsyncPollInfo, CfgBlock, CfgBranchPredictionInfo, CfgBtbInfo,
+    CfgCacheInfo, CfgCachePersistenceInfo, CfgCallEdge, CfgCallSite, CfgConcurrencyKind,
+    CfgCrpdInfo, CfgDataCacheInfo, CfgDataMemoryInfo, CfgFunction, CfgFunctionWcet, CfgInstruction,
     CfgLockEvent, CfgMulticoreInfo, CfgPipelineInfo, CfgRasInfo, CfgRoot, CfgStackUsageInfo,
     CfgSystemModelInfo, CfgWcetInfo, CfgWcetRoot, CfgWcetStatus, FunctionCfg, ProgramCfg,
 };
@@ -245,6 +245,7 @@ fn render_analysis_models(out: &mut String, program: &ProgramCfg) {
     any |= render_multicore(out, program.multicore.as_ref());
     any |= render_crpd(out, program.crpd.as_ref());
     any |= render_stack_usage(out, program.stack_usage.as_ref());
+    any |= render_async_poll(out, program.async_poll.as_ref());
     if !any {
         let _ = writeln!(
             out,
@@ -613,6 +614,53 @@ fn render_stack_usage(out: &mut String, info: Option<&CfgStackUsageInfo>) -> boo
             serde_name(&root.kind),
             serde_name(&root.status)
         );
+    }
+    for caveat in &info.caveats {
+        let _ = writeln!(out, "    caveat: {caveat}");
+    }
+    true
+}
+
+fn render_async_poll(out: &mut String, info: Option<&CfgAsyncPollInfo>) -> bool {
+    let Some(info) = info else {
+        return false;
+    };
+    let _ = writeln!(out, "* async poll steps: {}", info.model);
+    kv_indent(
+        out,
+        "summary",
+        &format!(
+            "{} function(s), {} active step(s), {} panic arm(s) pruned",
+            info.functions_analyzed, info.total_steps, info.panic_arms_pruned
+        ),
+    );
+    for func in &info.functions {
+        let label = func.task_name.as_deref().unwrap_or(&func.name);
+        let disc = func
+            .discriminant_offset
+            .map_or_else(String::new, |off| format!(" (discriminant +0x{off:x})"));
+        let _ = writeln!(out, "    poll {label}{disc}:");
+        for step in &func.steps {
+            let role = if step.is_panic_arm {
+                "panic-arm"
+            } else {
+                "step"
+            };
+            let bounds = match (step.bcet_cycles, step.wcet_cycles) {
+                (Some(lo), Some(hi)) => format!(" [{lo:.1}, {hi:.1}] cyc"),
+                _ => String::new(),
+            };
+            let calls = if step.callees.is_empty() {
+                String::new()
+            } else {
+                format!(" calls=[{}]", step.callees.join(", "))
+            };
+            let _ = writeln!(
+                out,
+                "      #{} {role} {} ({} block(s)){bounds}{calls}",
+                step.step_index, step.entry_block, step.blocks
+            );
+        }
     }
     for caveat in &info.caveats {
         let _ = writeln!(out, "    caveat: {caveat}");

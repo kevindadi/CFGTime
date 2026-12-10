@@ -24,7 +24,7 @@ use crate::loader::{ArchKind, Image};
 use crate::rules::normalize_crate_hashes;
 
 /// Version of the JSON CFG document emitted by this module.
-pub const CFG_SCHEMA_VERSION: &str = "2.49";
+pub const CFG_SCHEMA_VERSION: &str = "2.50";
 
 /// A control-flow terminator classification for a basic block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -1257,6 +1257,67 @@ pub struct CfgStackUsageInfo {
     pub caveats: Vec<String>,
 }
 
+/// One discriminant-selected poll step in a Rust `async fn` / Embassy `Future::poll`
+/// state machine.
+#[derive(Clone, Debug, Serialize)]
+pub struct CfgAsyncPollStep {
+    /// Zero-based state-arm index ordered by arm entry address.
+    pub step_index: u32,
+    /// Basic block entering this state arm.
+    pub entry_block: BlockId,
+    /// Entry address of `entry_block`.
+    pub entry_address: Addr,
+    /// True when this arm terminates solely in `panic` / `noreturn` handlers.
+    pub is_panic_arm: bool,
+    /// Reachable basic blocks inside this state arm.
+    pub blocks: u32,
+    /// Normalized callee function names invoked within this state arm.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub callees: Vec<String>,
+    /// Acyclic step lower-bound cycles (including dispatch prefix), if finite.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bcet_cycles: Option<f64>,
+    /// Acyclic step upper-bound cycles (including dispatch prefix), if finite.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wcet_cycles: Option<f64>,
+}
+
+/// State-machine decomposition for one async `::poll` function.
+#[derive(Clone, Debug, Serialize)]
+pub struct CfgAsyncPollFunction {
+    /// Analyzed `poll` function identifier.
+    pub function: FunctionId,
+    /// Normalized display name.
+    pub name: String,
+    /// Matched task root name, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task_name: Option<String>,
+    /// State-discriminant dispatcher basic block.
+    pub dispatch_block: BlockId,
+    /// Recovered byte offset of the async state discriminant from self/storage pointer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub discriminant_offset: Option<i64>,
+    /// Decomposed state arms (`0..N`).
+    pub steps: Vec<CfgAsyncPollStep>,
+}
+
+/// Program-level async `poll` state-machine step decomposition summary.
+#[derive(Clone, Debug, Serialize)]
+pub struct CfgAsyncPollInfo {
+    /// Model name.
+    pub model: String,
+    /// Count of async `poll` functions decomposed.
+    pub functions_analyzed: u32,
+    /// Total non-panic state steps recovered across decomposed functions.
+    pub total_steps: u32,
+    /// Count of panic/invalid-resume arms separated and pruned.
+    pub panic_arms_pruned: u32,
+    /// Per-function step decompositions.
+    pub functions: Vec<CfgAsyncPollFunction>,
+    /// Analysis caveats.
+    pub caveats: Vec<String>,
+}
+
 /// Pipeline stall charged when one CFG edge is taken.
 #[derive(Clone, Debug, Serialize)]
 pub struct CfgPipelineEdgeInfo {
@@ -2109,6 +2170,8 @@ pub struct ProgramCfg {
     pub crpd: Option<CfgCrpdInfo>,
     /// Worst-case call-stack depth summary.
     pub stack_usage: Option<CfgStackUsageInfo>,
+    /// Async / Embassy `poll` state-machine step decomposition.
+    pub async_poll: Option<CfgAsyncPollInfo>,
     /// WCET analysis metadata.
     pub wcet: Option<CfgWcetInfo>,
     /// Layered system model and coarse system bound.
@@ -3320,6 +3383,8 @@ struct CfgDocument<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     stack_usage: Option<&'a CfgStackUsageInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    async_poll: Option<&'a CfgAsyncPollInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     wcet: Option<&'a CfgWcetInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     system_model: Option<&'a CfgSystemModelInfo>,
@@ -3573,6 +3638,7 @@ pub fn render_json_selected(
         multicore: program.multicore.as_ref(),
         crpd: program.crpd.as_ref(),
         stack_usage: program.stack_usage.as_ref(),
+        async_poll: program.async_poll.as_ref(),
         wcet: program.wcet.as_ref(),
         system_model: program.system_model.as_ref(),
         pointer_roots: program

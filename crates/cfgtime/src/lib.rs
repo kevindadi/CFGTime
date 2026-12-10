@@ -2,6 +2,7 @@
 
 pub mod analysis;
 pub mod arch;
+mod async_steps;
 pub mod board_profile;
 mod branch_prediction;
 mod btb;

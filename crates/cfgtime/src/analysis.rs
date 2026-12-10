@@ -3353,6 +3353,7 @@ impl<'a> Analyzer<'a> {
             };
             program_cfg.wcet = Some(info);
         }
+        program_cfg.async_poll = crate::async_steps::analyze_program(&program_cfg);
         program_cfg.crpd = crate::crpd::analyze_program(&program_cfg);
         program_cfg.stack_usage = Some(crate::stack_usage::analyze_program(
             &program_cfg,
