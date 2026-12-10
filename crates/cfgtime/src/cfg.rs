@@ -24,7 +24,7 @@ use crate::loader::{ArchKind, Image};
 use crate::rules::normalize_crate_hashes;
 
 /// Version of the JSON CFG document emitted by this module.
-pub const CFG_SCHEMA_VERSION: &str = "2.47";
+pub const CFG_SCHEMA_VERSION: &str = "2.48";
 
 /// A control-flow terminator classification for a basic block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -679,6 +679,10 @@ pub struct CfgMemoryAccess {
     pub index: Option<String>,
     /// Signed displacement from the base or absolute address.
     pub disp: i64,
+    /// PMA cacheability attribute derived from configured board memory regions,
+    /// omitted when cacheable or when no data-cache pass annotated it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cacheable: Option<bool>,
 }
 
 /// Classification of one cache line within a basic block.
@@ -830,6 +834,9 @@ pub struct CfgBlockDataCache {
     pub resolved_memory_accesses: u32,
     /// Accesses whose address could not be resolved.
     pub unresolved_memory_accesses: u32,
+    /// Resolved accesses targeting non-cacheable or MMIO memory regions.
+    #[serde(skip_serializing_if = "is_zero_u32")]
+    pub non_cacheable_memory_accesses: u32,
     /// Number of modeled cache-line accesses from resolved addresses.
     pub line_accesses: u32,
     /// Minimum modeled misses across entry states.
@@ -873,6 +880,9 @@ pub struct CfgDataCacheInfo {
     pub resolved_memory_accesses: u32,
     /// Accesses whose address could not be resolved.
     pub unresolved_memory_accesses: u32,
+    /// Resolved accesses targeting non-cacheable or MMIO memory regions.
+    #[serde(skip_serializing_if = "is_zero_u32")]
+    pub non_cacheable_memory_accesses: u32,
     /// Number of modeled cache-line accesses.
     pub line_accesses: u32,
     /// Functions with complete cache analysis.
@@ -1140,6 +1150,44 @@ pub struct CfgPipelineInfo {
     /// CFG edges with a positive inter-block pipeline stall.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub edges: Vec<CfgPipelineEdgeInfo>,
+    /// Analysis caveats.
+    pub caveats: Vec<String>,
+}
+
+/// Per-root ECB/UCB footprint for Cache-Related Preemption Delay (CRPD).
+#[derive(Clone, Debug, Serialize)]
+pub struct CfgCrpdRootInfo {
+    /// Function identifier for this root.
+    pub root_function: FunctionId,
+    /// Human-readable root name.
+    pub name: String,
+    /// Distinct instruction-cache lines evicted by this root (ECB count).
+    pub icache_ecb_lines: u32,
+    /// Useful instruction-cache lines potentially reused by this root (UCB count).
+    pub icache_ucb_lines: u32,
+    /// Distinct cacheable data-cache lines evicted by this root (ECB count).
+    pub dcache_ecb_lines: u32,
+    /// Useful cacheable data-cache lines potentially reused by this root (UCB count).
+    pub dcache_ucb_lines: u32,
+    /// Count of unresolved D-Cache accesses across functions reachable from this root.
+    pub dcache_unresolved_accesses: u32,
+    /// Conservative upper bound on refilling all UCBs of this root in isolation (cycles).
+    pub max_self_ucb_refill_cycles: u64,
+}
+
+/// Program-level Cache-Related Preemption Delay (CRPD) summary.
+#[derive(Clone, Debug, Serialize)]
+pub struct CfgCrpdInfo {
+    /// CRPD analysis method identifier.
+    pub model: String,
+    /// Whether I-Cache ECB/UCB footprints were included.
+    pub icache_enabled: bool,
+    /// Whether D-Cache ECB/UCB footprints were included.
+    pub dcache_enabled: bool,
+    /// Maximum pairwise preemption cache-refill cost across all ordered root pairs (cycles).
+    pub max_recovery_cost_cycles: u64,
+    /// Per-root ECB and UCB summaries.
+    pub roots: Vec<CfgCrpdRootInfo>,
     /// Analysis caveats.
     pub caveats: Vec<String>,
 }
@@ -1992,6 +2040,8 @@ pub struct ProgramCfg {
     pub(crate) pipeline_states: BTreeMap<u64, crate::timing::PipelineFunctionModel>,
     /// Multicore interference analysis metadata.
     pub multicore: Option<CfgMulticoreInfo>,
+    /// Cache-related preemption delay (CRPD) ECB/UCB summary.
+    pub crpd: Option<CfgCrpdInfo>,
     /// WCET analysis metadata.
     pub wcet: Option<CfgWcetInfo>,
     /// Layered system model and coarse system bound.
@@ -3199,6 +3249,8 @@ struct CfgDocument<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     multicore: Option<&'a CfgMulticoreInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    crpd: Option<&'a CfgCrpdInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     wcet: Option<&'a CfgWcetInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     system_model: Option<&'a CfgSystemModelInfo>,
@@ -3220,6 +3272,11 @@ struct CfgDocument<'a> {
 
 #[allow(clippy::trivially_copy_pass_by_ref)]
 fn is_zero(value: &usize) -> bool {
+    *value == 0
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero_u32(value: &u32) -> bool {
     *value == 0
 }
 
@@ -3445,6 +3502,7 @@ pub fn render_json_selected(
         data_memory: program.data_memory.as_ref(),
         pipeline: program.pipeline.as_ref(),
         multicore: program.multicore.as_ref(),
+        crpd: program.crpd.as_ref(),
         wcet: program.wcet.as_ref(),
         system_model: program.system_model.as_ref(),
         pointer_roots: program

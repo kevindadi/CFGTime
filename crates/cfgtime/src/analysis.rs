@@ -1829,6 +1829,7 @@ impl<'a> Analyzer<'a> {
                         .index
                         .and_then(|register| self.decoder.register_name(register)),
                     disp: access.disp,
+                    cacheable: None,
                 }
             })
             .collect()
@@ -2994,13 +2995,14 @@ impl<'a> Analyzer<'a> {
             let info = crate::icache::analyze_program(&mut program_cfg, cache);
             program_cfg.cache = Some(info);
         }
-        if let Some(cache) = self
-            .timing
-            .as_ref()
-            .and_then(TimingCostModel::profile)
-            .and_then(BoardProfile::data_cache)
+        if let Some(profile) = self.timing.as_ref().and_then(TimingCostModel::profile)
+            && let Some(cache) = profile.data_cache()
         {
-            let info = crate::dcache::analyze_program(&mut program_cfg, cache);
+            let info = crate::dcache::analyze_program(
+                &mut program_cfg,
+                cache,
+                profile.data_memory_regions(),
+            );
             program_cfg.data_cache = Some(info);
         }
         if let Some(prediction) = self
@@ -3351,6 +3353,7 @@ impl<'a> Analyzer<'a> {
             };
             program_cfg.wcet = Some(info);
         }
+        program_cfg.crpd = crate::crpd::analyze_program(&program_cfg);
         let board_profile = self.timing.as_ref().and_then(TimingCostModel::profile);
         program_cfg.system_model =
             crate::system_model::analyze(&program_cfg, board_profile).map_err(Error::Config)?;

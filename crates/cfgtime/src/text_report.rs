@@ -13,10 +13,10 @@ use petgraph::visit::EdgeRef;
 
 use crate::cfg::{
     CFG_SCHEMA_VERSION, CfgBlock, CfgBranchPredictionInfo, CfgBtbInfo, CfgCacheInfo,
-    CfgCachePersistenceInfo, CfgCallEdge, CfgCallSite, CfgConcurrencyKind, CfgDataCacheInfo,
-    CfgDataMemoryInfo, CfgFunction, CfgFunctionWcet, CfgInstruction, CfgLockEvent,
-    CfgMulticoreInfo, CfgPipelineInfo, CfgRasInfo, CfgRoot, CfgSystemModelInfo, CfgWcetInfo,
-    CfgWcetRoot, CfgWcetStatus, FunctionCfg, ProgramCfg,
+    CfgCachePersistenceInfo, CfgCallEdge, CfgCallSite, CfgConcurrencyKind, CfgCrpdInfo,
+    CfgDataCacheInfo, CfgDataMemoryInfo, CfgFunction, CfgFunctionWcet, CfgInstruction,
+    CfgLockEvent, CfgMulticoreInfo, CfgPipelineInfo, CfgRasInfo, CfgRoot, CfgSystemModelInfo,
+    CfgWcetInfo, CfgWcetRoot, CfgWcetStatus, FunctionCfg, ProgramCfg,
 };
 use crate::rules::normalize_crate_hashes;
 
@@ -243,6 +243,7 @@ fn render_analysis_models(out: &mut String, program: &ProgramCfg) {
     any |= render_data_memory(out, program.data_memory.as_ref());
     any |= render_pipeline(out, program.pipeline.as_ref());
     any |= render_multicore(out, program.multicore.as_ref());
+    any |= render_crpd(out, program.crpd.as_ref());
     if !any {
         let _ = writeln!(
             out,
@@ -315,9 +316,10 @@ fn render_data_cache(out: &mut String, cache: Option<&CfgDataCacheInfo>) -> bool
         out,
         "accesses",
         &format!(
-            "{} decoded, {} resolved, {} unresolved, {} line access(es)",
+            "{} decoded, {} resolved ({} non-cacheable), {} unresolved, {} line access(es)",
             cache.memory_accesses,
             cache.resolved_memory_accesses,
+            cache.non_cacheable_memory_accesses,
             cache.unresolved_memory_accesses,
             cache.line_accesses
         ),
@@ -538,6 +540,44 @@ fn render_multicore(out: &mut String, info: Option<&CfgMulticoreInfo>) -> bool {
         "interference",
         &format!("{} cycle(s)", info.interference_cycles),
     );
+    for caveat in &info.caveats {
+        let _ = writeln!(out, "    caveat: {caveat}");
+    }
+    true
+}
+
+fn render_crpd(out: &mut String, info: Option<&CfgCrpdInfo>) -> bool {
+    let Some(info) = info else {
+        return false;
+    };
+    let _ = writeln!(out, "* crpd: {}", info.model);
+    kv_indent(
+        out,
+        "caches",
+        &format!(
+            "icache={}, dcache={}",
+            yes_no(info.icache_enabled),
+            yes_no(info.dcache_enabled)
+        ),
+    );
+    kv_indent(
+        out,
+        "max recovery",
+        &format!("{} cycle(s)", info.max_recovery_cost_cycles),
+    );
+    for root in &info.roots {
+        let _ = writeln!(
+            out,
+            "    root {}: I(ecb={}, ucb={}), D(ecb={}, ucb={}, unresolved={}), self_refill={} cycle(s)",
+            root.name,
+            root.icache_ecb_lines,
+            root.icache_ucb_lines,
+            root.dcache_ecb_lines,
+            root.dcache_ucb_lines,
+            root.dcache_unresolved_accesses,
+            root.max_self_ucb_refill_cycles
+        );
+    }
     for caveat in &info.caveats {
         let _ = writeln!(out, "    caveat: {caveat}");
     }

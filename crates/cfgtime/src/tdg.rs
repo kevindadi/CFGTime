@@ -62,6 +62,13 @@ pub struct TdgExportOptions {
     pub artifact_label: Option<String>,
 }
 
+/// Resolves the effective core clock frequency in Hz from `program.timing`, if
+/// available.
+#[must_use]
+pub fn program_frequency_hz(program: &ProgramCfg) -> Option<u64> {
+    frequency_hz(program)
+}
+
 /// Resolves the effective [`TimeUnit`] given an optional user preference and
 /// an optional core clock frequency in Hz.
 ///
@@ -143,6 +150,47 @@ pub fn quantize_interval(
         ));
     }
     Ok((lo, hi))
+}
+
+/// Converts a cycle count (such as CRPD preemption recovery cost) into integer
+/// `unit` using ceiling rounding, ensuring the result fits `PrioritizedTPN`'s
+/// signed 32-bit integer bounds.
+///
+/// # Errors
+///
+/// Returns an error if a wall-clock unit is requested without a positive core
+/// frequency, or if the quantized value exceeds `i32::MAX`.
+pub fn quantize_recovery_cost(
+    cycles: u64,
+    freq_hz: Option<u64>,
+    unit: TimeUnit,
+) -> Result<u64, String> {
+    if cycles == 0 {
+        return Ok(0);
+    }
+    let den: u128 = match unit {
+        TimeUnit::Cycles => 1,
+        TimeUnit::Ns | TimeUnit::Us | TimeUnit::Ms => {
+            let hz = freq_hz.filter(|&hz| hz > 0).ok_or_else(|| {
+                format!(
+                    "time unit '{}' requires a positive core clock frequency",
+                    unit.as_str()
+                )
+            })?;
+            u128::from(hz)
+        }
+    };
+    let scaled = u128::from(cycles)
+        .saturating_mul(unit.scale_num())
+        .div_ceil(den);
+    let value = u64::try_from(scaled).unwrap_or(u64::MAX);
+    if value > i32::MAX as u64 {
+        return Err(format!(
+            "quantized recovery cost {value} {} exceeds PrioritizedTPN 32-bit signed integer limit; try a coarser --time-unit (us or ms)",
+            unit.as_str()
+        ));
+    }
+    Ok(value)
 }
 
 #[allow(
