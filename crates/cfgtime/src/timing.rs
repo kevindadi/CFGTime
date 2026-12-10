@@ -1970,8 +1970,10 @@ fn is_alu(mnemonic: &str) -> bool {
         "sxt", "teq", "test", "tst", "ubfm", "ubfx", "udiv", "umul", "umull", "usat", "usad",
         "uxt", "vabs", "vadd", "vand", "vdiv", "veor", "vfma", "vfms", "vmov", "vmul", "vneg",
         "vorn", "vorr", "vsub", "xadd", "xchg", "xor", "xsub", "lui", "auipc", "addi", "andi",
-        "ori", "xori", "slli", "srli", "srai", "slti", "sltiu", "slt", "sltu", "seqz", "snez",
-        "sltz", "sgtz", "csrr", "csrw", "csrs", "csrc", "li", "la", "mv",
+        "ori", "xori", "sll", "srl", "sra", "slli", "srli", "srai", "slti", "sltiu", "slt", "sltu",
+        "seqz", "snez", "sltz", "sgtz", "sext", "zext", "sh1add", "sh2add", "sh3add", "andn",
+        "xnor", "bclr", "bext", "binv", "bset", "ctz", "cpop", "orc", "csrr", "csrw", "csrs",
+        "csrc", "li", "la", "mv",
     ];
     PREFIXES.iter().any(|prefix| mnemonic.starts_with(prefix))
 }
