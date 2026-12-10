@@ -109,6 +109,7 @@ fn exports_aarch64_baremetal_isr_tdg_with_certified_and_model_bounds() {
         &TdgExportOptions {
             time_unit: Some(TimeUnit::Ns),
             artifact_label: Some("aarch64-baremetal-isr.elf".to_owned()),
+            ..TdgExportOptions::default()
         },
     )
     .expect("TDG export must succeed");
@@ -190,6 +191,7 @@ bound_nonterminating_loops = true
         &TdgExportOptions {
             time_unit: Some(TimeUnit::Cycles),
             artifact_label: Some("tdg_locks.elf".to_owned()),
+            ..TdgExportOptions::default()
         },
     )
     .expect("TDG export must succeed");

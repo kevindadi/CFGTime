@@ -224,6 +224,7 @@ fn panic(_info: &PanicInfo) -> ! {
         &TdgExportOptions {
             time_unit: Some(TimeUnit::Ns),
             artifact_label: Some("stack_dcache.elf".to_owned()),
+            ..TdgExportOptions::default()
         },
     )
     .expect("TDG export should succeed");

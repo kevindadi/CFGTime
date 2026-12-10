@@ -250,6 +250,7 @@ issue are not modeled.
 
 | Field | Required | Meaning |
 |---|---|---|
+| `analysis` | no | Pipeline analysis domain: `"concrete"` (default state enumeration, statistical) or `"abstract"` (monotonic Lower/Upper envelope fixed point, `in-order-abstract`, preserves `Determinism::Bounded` for `--require-safe`). |
 | `issue_width` | no | Maximum instructions issued per cycle, `1..8`; defaults to `1`. |
 | `resources` | no | Optional table of resource unit counts; unlisted resources have one unit. |
 | `register_file` | no | Optional register-file read/write port budgets, applied per issue cycle. |
@@ -803,10 +804,14 @@ interference model for one core in a multicore system. It requires
 
 | Field | Required | Meaning |
 |---|---|---|
-| `model` | no | Only `access-budget` is supported; defaults to `access-budget`. |
+| `model` | no | `"access-budget"` (default), `"tdma"`, `"round-robin"`, or `"fixed-priority"`. |
 | `cores` | yes | Total cores in the system; must be at least 2. |
 | `core_id` | no | Core analyzed by this run, zero-based; defaults to `0` and must be `< cores`. |
-| `data_read_interference_cycles` | no | Worst-case interference cycles charged per decoded data read; defaults to `0`. |
+| `bus_slot_cycles` | conditional | Bus slot duration in cycles (`>= 1`); required for `"tdma"`, `"round-robin"`, and `"fixed-priority"`. |
+| `bus_slots_per_frame` | no | Slots per TDMA frame (`>= cores`, defaults to `cores`). |
+| `higher_priority_cores` | no | Number of higher-priority cores (`< cores`, defaults to `core_id`) for `"fixed-priority"`. |
+| `max_burst_transactions` | no | Maximum consecutive transactions (`>= 1`, defaults to `1`) for `"fixed-priority"`. |
+| `data_read_interference_cycles` | no | Additional worst-case interference cycles charged per decoded data read; defaults to `0`. |
 | `data_write_interference_cycles` | no | Worst-case interference cycles charged per decoded data write; defaults to `0`. |
 | `instruction_fetch_interference_cycles` | no | Worst-case interference cycles charged per decoded instruction fetch; defaults to `0`. |
 | `confidence` | no | Confidence in the budget. |

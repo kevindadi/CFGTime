@@ -1231,8 +1231,16 @@ Graph (TDG) JSON directly from analyzed Rust `no_std` ELFs:
 - `--view tdg`: exports recovered execution roots as TDG `task` nodes with
   outward-rounded integer `[min, max]` intervals (`floor(bcet)`, `ceil(wcet)`),
   `2k + 1` lock-span segments (`[min, max, false]` on critical-section /
-  spinlock spans), `configuration.resources`, and strict `wcet_kind` provenance
-  (`"certified"`, `"model"`, `"estimated"`, or `"pending"`).
+  spinlock spans), `configuration.resources`, RTIC priority/`task_place_capacity`
+  hints, and strict `wcet_kind` provenance (`"certified"`, `"model"`,
+  `"estimated"`, or `"pending"`).
+- `--expand-async-steps`: expands multi-state `async fn` / Embassy
+  `Future::poll` machines into sequential non-preemptible TDG step nodes
+  (`<task>__step_<N>`, `"preemptible": false`) connected by precedence or timer
+  delay edges.
+- `--features highs`: optional Cargo feature on crate `cfgtime` switching
+  IPET ILP solving from default pure-Rust `microlp` to `good_lp/highs`
+  (`solver = "highs"`).
 - `--populate-tdg <PATH>`: reads an existing `PrioritizedTPN` TDG template
   containing `"wcet_kind": "pending"` tasks and back-annotates `"time"`,
   `"wcet_kind"`, `"wcet_method"`, and `"wcet_artifact"` in place while
