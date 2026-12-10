@@ -1259,6 +1259,103 @@ fn compute_unique_entry_sp_offsets(
         .collect()
 }
 
+#[derive(Clone, Debug, Default)]
+pub(crate) struct FunctionStackProfile {
+    /// Maximum local stack depth observed in bytes (below function entry SP).
+    pub(crate) local_max_bytes: u64,
+    /// True if SP ever becomes unresolvable / unbounded along a reachable block.
+    pub(crate) sp_unbounded: bool,
+    /// Maximum pre-call SP depth observed at each call site address, or `None` if unbounded.
+    pub(crate) call_site_depths: BTreeMap<u64, Option<u64>>,
+}
+
+fn sp_depth_bytes(value: AbstractValue, stack_top: Option<u64>) -> Option<u64> {
+    match value {
+        AbstractValue::StackRelative(SignedStridedInterval::Const(off)) => {
+            u64::try_from((-off).max(0)).ok()
+        }
+        AbstractValue::StackRelative(SignedStridedInterval::Strided { min, .. }) => {
+            u64::try_from((-min).max(0)).ok()
+        }
+        AbstractValue::Absolute(StridedInterval::Const(addr)) => {
+            stack_top.and_then(|top| top.checked_sub(addr).filter(|delta| *delta <= 1024 * 1024))
+        }
+        _ => None,
+    }
+}
+
+/// Collects per-function local stack usage bounds and pre-call stack depths
+/// across all reachable basic blocks.
+pub(crate) fn collect_function_stack_profiles(
+    program: &ProgramCfg,
+    image: &Image,
+    decoded_by_fn: &BTreeMap<u64, Vec<DecodedInsn>>,
+) -> BTreeMap<FunctionId, FunctionStackProfile> {
+    let sp_reg = sp_register(image.arch);
+    let stack_top = discover_stack_top(image, None);
+    let mut profiles = BTreeMap::new();
+
+    for func in &program.functions {
+        if func.cfg.blocks_by_address.is_empty() {
+            continue;
+        }
+        let Some(summary) = solve_function_ai(func, decoded_by_fn, image) else {
+            continue;
+        };
+        let Some(decoded) = decoded_by_fn.get(&func.address) else {
+            continue;
+        };
+        let decoded_map: BTreeMap<u64, &DecodedInsn> =
+            decoded.iter().map(|insn| (insn.address, insn)).collect();
+
+        let mut profile = FunctionStackProfile::default();
+        for &node in func.cfg.blocks_by_address.values() {
+            let Some(mut state) = summary.entry_states.get(&node).cloned() else {
+                continue;
+            };
+            match sp_depth_bytes(state.reg(image.arch, sp_reg), stack_top) {
+                Some(depth) => profile.local_max_bytes = profile.local_max_bytes.max(depth),
+                None => profile.sp_unbounded = true,
+            }
+
+            for insn in &func.cfg.graph[node].instructions {
+                let pre_depth = sp_depth_bytes(state.reg(image.arch, sp_reg), stack_top);
+                if insn.is_call {
+                    profile
+                        .call_site_depths
+                        .entry(insn.address)
+                        .and_modify(|existing| match (*existing, pre_depth) {
+                            (Some(a), Some(b)) => *existing = Some(a.max(b)),
+                            _ => *existing = None,
+                        })
+                        .or_insert(pre_depth);
+                }
+
+                if insn.is_return {
+                    // `ret` exits this function frame (on x86-64 Capstone lists `RSP`
+                    // in `regs_write` for the return-address pop, which would
+                    // otherwise clobber post-instruction SP to `Top`).
+                    break;
+                }
+
+                if let Some(dec) = decoded_map.get(&insn.address) {
+                    transfer_instruction(image.arch, image, dec, &mut state);
+                } else {
+                    state.set_reg(image.arch, sp_reg, AbstractValue::Top);
+                }
+
+                match sp_depth_bytes(state.reg(image.arch, sp_reg), stack_top) {
+                    Some(depth) => profile.local_max_bytes = profile.local_max_bytes.max(depth),
+                    None => profile.sp_unbounded = true,
+                }
+            }
+        }
+        profiles.insert(func.id.clone(), profile);
+    }
+
+    profiles
+}
+
 /// Runs binary value/stack-frame abstract interpretation over `program` and
 /// resolves previously unresolved stack-slot and register-computed memory
 /// accesses before `dcache` and `data_memory` execute.

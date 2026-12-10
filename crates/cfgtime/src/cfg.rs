@@ -24,7 +24,7 @@ use crate::loader::{ArchKind, Image};
 use crate::rules::normalize_crate_hashes;
 
 /// Version of the JSON CFG document emitted by this module.
-pub const CFG_SCHEMA_VERSION: &str = "2.48";
+pub const CFG_SCHEMA_VERSION: &str = "2.49";
 
 /// A control-flow terminator classification for a basic block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -1192,6 +1192,71 @@ pub struct CfgCrpdInfo {
     pub caveats: Vec<String>,
 }
 
+/// Worst-case call-stack usage bound for one analyzed function.
+#[derive(Clone, Debug, Serialize)]
+pub struct CfgFunctionStackUsage {
+    /// Function identifier.
+    pub function: FunctionId,
+    /// Display name.
+    pub name: String,
+    /// Stack-depth certainty status.
+    pub status: CfgWcetStatus,
+    /// Maximum local stack frame allocated within this function alone (bytes).
+    pub local_bytes: u64,
+    /// Inclusive worst-case stack depth along call chains starting at this function (bytes).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worst_case_bytes: Option<u64>,
+    /// Deepest call chain realizing `worst_case_bytes`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub call_chain: Vec<String>,
+    /// Reason when `status` is `partial` or `unbounded`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// Worst-case call-stack usage summary for one execution root.
+#[derive(Clone, Debug, Serialize)]
+pub struct CfgRootStackUsage {
+    /// Root function identifier.
+    pub root_function: FunctionId,
+    /// Root category (`main`, `startup`, `isr`, `task`, ...).
+    pub kind: CfgRootKind,
+    /// Human-readable root name.
+    pub name: String,
+    /// Stack-depth certainty status.
+    pub status: CfgWcetStatus,
+    /// Inclusive worst-case call-stack depth from this root (bytes).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worst_case_bytes: Option<u64>,
+    /// Deepest call chain realizing `worst_case_bytes`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub call_chain: Vec<String>,
+    /// Reason when `status` is `partial` or `unbounded`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// Program-level worst-case call-stack depth analysis summary.
+#[derive(Clone, Debug, Serialize)]
+pub struct CfgStackUsageInfo {
+    /// Stack-usage model identifier.
+    pub model: String,
+    /// Overall program stack-usage certainty status across execution roots.
+    pub status: CfgWcetStatus,
+    /// Maximum single-root call-stack depth across roots with finite bounds (bytes).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_root_bytes: Option<u64>,
+    /// Conservative nested stack bound (`max non-ISR root + sum of distinct ISR roots`, bytes).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worst_case_isr_nested_bytes: Option<u64>,
+    /// Per-root stack depth bounds.
+    pub roots: Vec<CfgRootStackUsage>,
+    /// Per-function local and inclusive call-stack bounds.
+    pub functions: Vec<CfgFunctionStackUsage>,
+    /// Analysis caveats.
+    pub caveats: Vec<String>,
+}
+
 /// Pipeline stall charged when one CFG edge is taken.
 #[derive(Clone, Debug, Serialize)]
 pub struct CfgPipelineEdgeInfo {
@@ -2042,6 +2107,8 @@ pub struct ProgramCfg {
     pub multicore: Option<CfgMulticoreInfo>,
     /// Cache-related preemption delay (CRPD) ECB/UCB summary.
     pub crpd: Option<CfgCrpdInfo>,
+    /// Worst-case call-stack depth summary.
+    pub stack_usage: Option<CfgStackUsageInfo>,
     /// WCET analysis metadata.
     pub wcet: Option<CfgWcetInfo>,
     /// Layered system model and coarse system bound.
@@ -3251,6 +3318,8 @@ struct CfgDocument<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     crpd: Option<&'a CfgCrpdInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    stack_usage: Option<&'a CfgStackUsageInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     wcet: Option<&'a CfgWcetInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     system_model: Option<&'a CfgSystemModelInfo>,
@@ -3503,6 +3572,7 @@ pub fn render_json_selected(
         pipeline: program.pipeline.as_ref(),
         multicore: program.multicore.as_ref(),
         crpd: program.crpd.as_ref(),
+        stack_usage: program.stack_usage.as_ref(),
         wcet: program.wcet.as_ref(),
         system_model: program.system_model.as_ref(),
         pointer_roots: program

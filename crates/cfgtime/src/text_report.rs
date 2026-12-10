@@ -15,8 +15,8 @@ use crate::cfg::{
     CFG_SCHEMA_VERSION, CfgBlock, CfgBranchPredictionInfo, CfgBtbInfo, CfgCacheInfo,
     CfgCachePersistenceInfo, CfgCallEdge, CfgCallSite, CfgConcurrencyKind, CfgCrpdInfo,
     CfgDataCacheInfo, CfgDataMemoryInfo, CfgFunction, CfgFunctionWcet, CfgInstruction,
-    CfgLockEvent, CfgMulticoreInfo, CfgPipelineInfo, CfgRasInfo, CfgRoot, CfgSystemModelInfo,
-    CfgWcetInfo, CfgWcetRoot, CfgWcetStatus, FunctionCfg, ProgramCfg,
+    CfgLockEvent, CfgMulticoreInfo, CfgPipelineInfo, CfgRasInfo, CfgRoot, CfgStackUsageInfo,
+    CfgSystemModelInfo, CfgWcetInfo, CfgWcetRoot, CfgWcetStatus, FunctionCfg, ProgramCfg,
 };
 use crate::rules::normalize_crate_hashes;
 
@@ -244,6 +244,7 @@ fn render_analysis_models(out: &mut String, program: &ProgramCfg) {
     any |= render_pipeline(out, program.pipeline.as_ref());
     any |= render_multicore(out, program.multicore.as_ref());
     any |= render_crpd(out, program.crpd.as_ref());
+    any |= render_stack_usage(out, program.stack_usage.as_ref());
     if !any {
         let _ = writeln!(
             out,
@@ -576,6 +577,41 @@ fn render_crpd(out: &mut String, info: Option<&CfgCrpdInfo>) -> bool {
             root.dcache_ucb_lines,
             root.dcache_unresolved_accesses,
             root.max_self_ucb_refill_cycles
+        );
+    }
+    for caveat in &info.caveats {
+        let _ = writeln!(out, "    caveat: {caveat}");
+    }
+    true
+}
+
+fn render_stack_usage(out: &mut String, info: Option<&CfgStackUsageInfo>) -> bool {
+    let Some(info) = info else {
+        return false;
+    };
+    let _ = writeln!(out, "* call stack usage: {}", info.model);
+    kv_indent(out, "status", &serde_name(&info.status));
+    if let Some(max_root) = info.max_root_bytes {
+        kv_indent(out, "max root", &format!("{max_root} byte(s)"));
+    }
+    if let Some(nested) = info.worst_case_isr_nested_bytes {
+        kv_indent(out, "nested isr bound", &format!("{nested} byte(s)"));
+    }
+    for root in &info.roots {
+        let bound = root
+            .worst_case_bytes
+            .map_or_else(|| "unbounded".to_owned(), |bytes| format!("{bytes} B"));
+        let chain = if root.call_chain.is_empty() {
+            String::new()
+        } else {
+            format!(" [{}]", root.call_chain.join(" -> "))
+        };
+        let _ = writeln!(
+            out,
+            "    root {} ({}): {} ({bound}){chain}",
+            root.name,
+            serde_name(&root.kind),
+            serde_name(&root.status)
         );
     }
     for caveat in &info.caveats {

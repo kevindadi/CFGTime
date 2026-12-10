@@ -29,6 +29,7 @@ pub mod ptpn_bridge;
 mod ras;
 pub mod rules;
 pub mod runtime;
+mod stack_usage;
 mod system_model;
 pub mod tdg;
 pub mod text_report;

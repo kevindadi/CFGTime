@@ -3354,6 +3354,11 @@ impl<'a> Analyzer<'a> {
             program_cfg.wcet = Some(info);
         }
         program_cfg.crpd = crate::crpd::analyze_program(&program_cfg);
+        program_cfg.stack_usage = Some(crate::stack_usage::analyze_program(
+            &program_cfg,
+            self.image,
+            &self.decoded_by_function,
+        ));
         let board_profile = self.timing.as_ref().and_then(TimingCostModel::profile);
         program_cfg.system_model =
             crate::system_model::analyze(&program_cfg, board_profile).map_err(Error::Config)?;
