@@ -376,6 +376,7 @@ data_write_wait_states = 5
             base: None,
             index: None,
             disp: 0,
+            cacheable: None,
         }
     }
 

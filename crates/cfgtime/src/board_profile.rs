@@ -601,6 +601,10 @@ pub(crate) struct MemoryRegion {
     data_read_wait_states: Option<u32>,
     #[serde(default)]
     data_write_wait_states: Option<u32>,
+    #[serde(default)]
+    cacheable: Option<bool>,
+    #[serde(default)]
+    mmio: bool,
 }
 
 impl MemoryRegion {
@@ -642,6 +646,16 @@ impl MemoryRegion {
         self.data_write_wait_states.unwrap_or(0)
     }
 
+    /// Returns whether this memory region represents memory-mapped I/O.
+    pub(crate) fn is_mmio(&self) -> bool {
+        self.mmio || self.kind == MemoryKind::Peripheral
+    }
+
+    /// Returns whether accesses to this memory region are cacheable in D-Cache.
+    pub(crate) fn is_cacheable(&self) -> bool {
+        self.cacheable.unwrap_or_else(|| !self.is_mmio())
+    }
+
     fn fetch_cycles(&self, size: u8) -> u32 {
         if !self.executable || self.fetch_wait_states == 0 || size == 0 {
             return 0;
@@ -651,6 +665,21 @@ impl MemoryRegion {
         let cycles = transactions.saturating_mul(u64::from(self.fetch_wait_states));
         u32::try_from(cycles).unwrap_or(u32::MAX)
     }
+}
+
+/// Returns whether `[address, address + width)` is cacheable across configured
+/// memory regions. If any overlapping region is marked non-cacheable or MMIO,
+/// returns `false`; unmapped ranges default to `true`.
+#[must_use]
+pub(crate) fn is_address_cacheable(regions: &[MemoryRegion], address: u64, width: u32) -> bool {
+    let end = address.saturating_add(u64::from(width.max(1)));
+    for region in regions {
+        let region_end = region.end().unwrap_or(u64::MAX);
+        if address < region_end && region.start < end && !region.is_cacheable() {
+            return false;
+        }
+    }
+    true
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -1570,6 +1599,12 @@ impl BoardProfile {
                     "board profile data-memory timing requires schema_version 2".to_owned(),
                 ));
             }
+            if region.mmio && region.cacheable == Some(true) {
+                return Err(Error::Config(format!(
+                    "memory region '{}' cannot set both mmio = true and cacheable = true",
+                    region.name
+                )));
+            }
         }
         let mut sorted: Vec<&MemoryRegion> = self.memory.iter().collect();
         sorted.sort_by_key(|region| region.start);
@@ -2319,6 +2354,13 @@ impl BoardProfile {
     #[must_use]
     pub(crate) fn data_memory_enabled(&self) -> bool {
         self.memory.iter().any(MemoryRegion::has_data_timing)
+    }
+
+    /// Returns whether `[address, address + width)` is cacheable according to configured regions.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn is_data_address_cacheable(&self, address: u64, width: u32) -> bool {
+        is_address_cacheable(&self.memory, address, width)
     }
 
     /// Number of instruction-cost overrides declared by the profile.
@@ -3342,5 +3384,59 @@ bound = 12
             UnknownInstructionPolicy::Ignore
         );
         assert_eq!(profile.confidence(), None);
+    }
+
+    #[test]
+    fn pma_cacheable_and_mmio_region_attributes() {
+        let valid = format!(
+            r#"{}
+[[memory]]
+name = "sram"
+start = 0x30000000
+size = 0x10000
+kind = "ram"
+
+[[memory]]
+name = "nocache_ram"
+start = 0x30010000
+size = 0x1000
+kind = "ram"
+cacheable = false
+
+[[memory]]
+name = "uart_periph"
+start = 0x40000000
+size = 0x1000
+kind = "peripheral"
+
+[[memory]]
+name = "timer_mmio"
+start = 0x40001000
+size = 0x1000
+kind = "other"
+mmio = true
+"#,
+            VALID.replace("schema_version = 1", "schema_version = 2")
+        );
+        let profile = BoardProfile::parse_toml(&valid).expect("valid PMA profile");
+        assert!(profile.is_data_address_cacheable(0x2000_0000, 4));
+        assert!(profile.is_data_address_cacheable(0x3000_0000, 4));
+        assert!(!profile.is_data_address_cacheable(0x3001_0000, 4));
+        assert!(!profile.is_data_address_cacheable(0x4000_0000, 4));
+        assert!(!profile.is_data_address_cacheable(0x4000_1000, 4));
+        // Unmapped address defaults to cacheable for backward compatibility.
+        assert!(profile.is_data_address_cacheable(0x5000_0000, 4));
+        // Overlapping a non-cacheable byte returns false.
+        assert!(!profile.is_data_address_cacheable(0x3000_fffc, 8));
+
+        let invalid = format!(
+            "{valid}\n[[memory]]\nname = \"bad_mmio\"\nstart = 0x40002000\nsize = 0x1000\nmmio = true\ncacheable = true\n"
+        );
+        let err = BoardProfile::parse_toml(&invalid)
+            .expect_err("mmio = true + cacheable = true should fail");
+        assert!(
+            err.to_string()
+                .contains("cannot set both mmio = true and cacheable = true")
+        );
     }
 }

@@ -13922,6 +13922,7 @@ bound_nonterminating_loops = true
             base: None,
             index: None,
             disp: 0,
+            cacheable: None,
         }];
         let block = CfgBlockDraft {
             address: 0x1000,
@@ -13952,6 +13953,7 @@ bound_nonterminating_loops = true
                 base: None,
                 index: None,
                 disp: 0,
+                cacheable: None,
             },
             CfgMemoryAccess {
                 kind: CfgMemoryAccessKind::Write,
@@ -13961,6 +13963,7 @@ bound_nonterminating_loops = true
                 base: None,
                 index: None,
                 disp: 0,
+                cacheable: None,
             },
         ];
         let block = CfgBlockDraft {
@@ -13987,7 +13990,7 @@ bound_nonterminating_loops = true
             program.cache = Some(info);
         }
         if let Some(cache) = board.data_cache() {
-            let info = crate::dcache::analyze_program(program, cache);
+            let info = crate::dcache::analyze_program(program, cache, board.data_memory_regions());
             program.data_cache = Some(info);
         }
     }

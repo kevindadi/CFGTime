@@ -88,11 +88,14 @@ pub(crate) fn instruction_accesses(block: &CfgBlock, geometry: CacheGeometry) ->
     accesses
 }
 
-/// Statically resolved data-line accesses in block execution order.
+/// Statically resolved cacheable data-line accesses in block execution order.
 pub(crate) fn data_accesses(block: &CfgBlock, geometry: CacheGeometry) -> Vec<CacheAccess> {
     let mut accesses = Vec::new();
     for instruction in &block.instructions {
         for access in &instruction.memory_accesses {
+            if access.cacheable == Some(false) {
+                continue;
+            }
             let Some(address) = access.address else {
                 continue;
             };

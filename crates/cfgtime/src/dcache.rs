@@ -20,7 +20,7 @@ use petgraph::visit::EdgeRef;
 
 use cfgtime_schema::{Addr, CostRange};
 
-use crate::board_profile::DataCacheProfile;
+use crate::board_profile::{DataCacheProfile, MemoryRegion, is_address_cacheable};
 use crate::cache_persistence;
 use crate::cache_state::{
     CacheAccess, CacheAccessKind, CacheGeometry, CacheSimulation, CacheState, simulate,
@@ -75,6 +75,7 @@ struct AccessTrace {
     memory_accesses: u32,
     resolved_memory_accesses: u32,
     unresolved_memory_accesses: u32,
+    non_cacheable_memory_accesses: u32,
 }
 
 impl AccessTrace {
@@ -84,6 +85,7 @@ impl AccessTrace {
             memory_accesses: 0,
             resolved_memory_accesses: 0,
             unresolved_memory_accesses: 0,
+            non_cacheable_memory_accesses: 0,
         }
     }
 
@@ -94,6 +96,11 @@ impl AccessTrace {
             return;
         };
         self.resolved_memory_accesses = self.resolved_memory_accesses.saturating_add(1);
+        if access.cacheable == Some(false) {
+            self.non_cacheable_memory_accesses =
+                self.non_cacheable_memory_accesses.saturating_add(1);
+            return;
+        }
         let width = u64::from(access.width.max(1));
         let first = geometry.line_of(address.get());
         let last = geometry.line_of(address.get().saturating_add(width.saturating_sub(1)));
@@ -120,6 +127,25 @@ fn block_accesses(block: &crate::cfg::CfgBlock, geometry: CacheGeometry) -> Acce
     trace
 }
 
+fn annotate_region_cacheability(program: &mut ProgramCfg, memory_regions: &[MemoryRegion]) {
+    if memory_regions.is_empty() {
+        return;
+    }
+    for function in &mut program.functions {
+        for block in function.cfg.graph.node_weights_mut() {
+            for instruction in &mut block.instructions {
+                for access in &mut instruction.memory_accesses {
+                    if let Some(address) = access.address {
+                        access.cacheable =
+                            (!is_address_cacheable(memory_regions, address.get(), access.width))
+                                .then_some(false);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Runs data-cache analysis over every function in `program`.
 ///
 /// The analysis mutates block cycle ranges by adding modeled miss penalties and
@@ -128,8 +154,17 @@ fn block_accesses(block: &crate::cfg::CfgBlock, geometry: CacheGeometry) -> Acce
 pub(crate) fn analyze_program(
     program: &mut ProgramCfg,
     profile: &DataCacheProfile,
+    memory_regions: &[MemoryRegion],
 ) -> CfgDataCacheInfo {
+    annotate_region_cacheability(program, memory_regions);
     let model = CacheModel::from_profile(profile);
+    let region_caveat = if memory_regions.is_empty() {
+        "All resolved addresses are treated as cacheable; no board memory regions were configured."
+            .to_owned()
+    } else {
+        "Non-cacheable and MMIO memory regions bypass the data cache without miss penalties or line evictions; unmapped resolved addresses default to cacheable."
+            .to_owned()
+    };
     let mut info = CfgDataCacheInfo {
         model: format!("data-{}", profile.replacement_name()),
         size: profile.size(),
@@ -144,6 +179,7 @@ pub(crate) fn analyze_program(
         memory_accesses: 0,
         resolved_memory_accesses: 0,
         unresolved_memory_accesses: 0,
+        non_cacheable_memory_accesses: 0,
         line_accesses: 0,
         functions_analyzed: 0,
         functions_fallback: 0,
@@ -159,8 +195,7 @@ pub(crate) fn analyze_program(
                 .to_owned(),
             "Base-register address recovery is bounded and not path-sensitive."
                 .to_owned(),
-            "All resolved addresses are treated as cacheable; memory-region cacheability attributes are not modeled."
-                .to_owned(),
+            region_caveat,
             "Dirty-line writeback, store buffers, prefetch and inter-function data-cache state are not modeled."
                 .to_owned(),
             "Miss penalties are added to the base block cost; configured fetch wait states are not replaced."
@@ -180,6 +215,9 @@ pub(crate) fn analyze_program(
         info.unresolved_memory_accesses = info
             .unresolved_memory_accesses
             .saturating_add(result.unresolved_memory_accesses);
+        info.non_cacheable_memory_accesses = info
+            .non_cacheable_memory_accesses
+            .saturating_add(result.non_cacheable_memory_accesses);
         info.line_accesses = info.line_accesses.saturating_add(result.line_accesses);
         if result.fallback {
             info.functions_fallback = info.functions_fallback.saturating_add(1);
@@ -213,6 +251,7 @@ struct FunctionResult {
     memory_accesses: u32,
     resolved_memory_accesses: u32,
     unresolved_memory_accesses: u32,
+    non_cacheable_memory_accesses: u32,
     line_accesses: u32,
     persistence: cache_persistence::PersistenceAnalysis,
 }
@@ -225,6 +264,7 @@ impl FunctionResult {
             memory_accesses: 0,
             resolved_memory_accesses: 0,
             unresolved_memory_accesses: 0,
+            non_cacheable_memory_accesses: 0,
             line_accesses: 0,
             persistence: cache_persistence::PersistenceAnalysis::default(),
         }
@@ -308,6 +348,7 @@ fn analyze_function(cfg: &mut FunctionCfg, model: &CacheModel) -> FunctionResult
             memory_accesses: trace.memory_accesses,
             resolved_memory_accesses: trace.resolved_memory_accesses,
             unresolved_memory_accesses: trace.unresolved_memory_accesses,
+            non_cacheable_memory_accesses: trace.non_cacheable_memory_accesses,
             line_accesses,
             misses_min,
             misses_max,
@@ -331,6 +372,9 @@ fn analyze_function(cfg: &mut FunctionCfg, model: &CacheModel) -> FunctionResult
         summary.unresolved_memory_accesses = summary
             .unresolved_memory_accesses
             .saturating_add(trace.unresolved_memory_accesses);
+        summary.non_cacheable_memory_accesses = summary
+            .non_cacheable_memory_accesses
+            .saturating_add(trace.non_cacheable_memory_accesses);
         summary.line_accesses = summary.line_accesses.saturating_add(line_accesses);
     }
     let state_accesses: BTreeMap<NodeIndex, Vec<CacheAccess>> = traces
@@ -469,6 +513,7 @@ fn fallback_function(
             memory_accesses: trace.memory_accesses,
             resolved_memory_accesses: trace.resolved_memory_accesses,
             unresolved_memory_accesses: trace.unresolved_memory_accesses,
+            non_cacheable_memory_accesses: trace.non_cacheable_memory_accesses,
             line_accesses,
             misses_min: line_accesses,
             misses_max: line_accesses,
@@ -492,6 +537,9 @@ fn fallback_function(
         summary.unresolved_memory_accesses = summary
             .unresolved_memory_accesses
             .saturating_add(trace.unresolved_memory_accesses);
+        summary.non_cacheable_memory_accesses = summary
+            .non_cacheable_memory_accesses
+            .saturating_add(trace.non_cacheable_memory_accesses);
         summary.line_accesses = summary.line_accesses.saturating_add(line_accesses);
     }
     summary
@@ -555,6 +603,7 @@ max_states = 16
             base: None,
             index: None,
             disp: 0,
+            cacheable: None,
         }
     }
 
@@ -676,5 +725,77 @@ max_states = 16
         assert_eq!(cache.unresolved_memory_accesses, 1);
         assert_eq!(cache.misses_max, 0);
         assert_eq!(block.cycles.expect("cycles").max, 1.0);
+    }
+
+    #[test]
+    fn non_cacheable_mmio_accesses_bypass_dcache_without_evictions() {
+        let profile = BoardProfile::parse_toml(
+            r#"
+schema_version = 2
+id = "board:pma-dcache"
+arch = "riscv64"
+cpu = "riscv64-bounded"
+
+[[memory]]
+name = "ram"
+start = 0x20000000
+size = 0x10000
+kind = "ram"
+
+[[memory]]
+name = "mmio"
+start = 0x40000000
+size = 0x1000
+mmio = true
+
+[data_cache]
+size = 32
+line_bytes = 32
+ways = 1
+miss_penalty = 10
+max_states = 16
+"#,
+        )
+        .expect("valid PMA D-cache profile");
+        let mut program = crate::cfg::ProgramCfg::new(vec![crate::cfg::CfgFunction {
+            id: cfgtime_schema::FunctionId::new("fn:test"),
+            primary_name: "test".to_owned(),
+            demangled_name: None,
+            symbols: vec!["test".to_owned()],
+            language: cfgtime_schema::Language::Rust,
+            kind: cfgtime_schema::FunctionKind::Normal,
+            address: 0x1000,
+            size: 2,
+            section: ".text".to_owned(),
+            source: None,
+            inline_frames: Vec::new(),
+            noreturn: None,
+            cfg: loop_cfg(vec![
+                access(CfgMemoryAccessKind::Read, Some(0x2000_0000)),
+                access(CfgMemoryAccessKind::Read, Some(0x4000_0000)),
+            ]),
+            wcet: None,
+        }]);
+        let info = super::analyze_program(
+            &mut program,
+            profile.data_cache().expect("dcache"),
+            profile.data_memory_regions(),
+        );
+        assert_eq!(info.memory_accesses, 2);
+        assert_eq!(info.resolved_memory_accesses, 2);
+        assert_eq!(info.non_cacheable_memory_accesses, 1);
+        assert_eq!(info.line_accesses, 1);
+        let cfg = &program.functions[0].cfg;
+        let block = &cfg.graph[cfg.entry.expect("entry")];
+        let bdc = block.data_cache.as_ref().expect("block dcache");
+        assert_eq!(bdc.non_cacheable_memory_accesses, 1);
+        assert_eq!(bdc.misses_min, 0);
+        assert_eq!(bdc.misses_max, 1);
+        // MMIO access is tagged cacheable = Some(false) and never evicts RAM line on loop backedge.
+        assert_eq!(block.instructions[0].memory_accesses[0].cacheable, None);
+        assert_eq!(
+            block.instructions[0].memory_accesses[1].cacheable,
+            Some(false)
+        );
     }
 }
