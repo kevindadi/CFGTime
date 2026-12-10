@@ -114,7 +114,7 @@ fn exports_aarch64_baremetal_isr_tdg_with_certified_and_model_bounds() {
     .expect("TDG export must succeed");
     let doc: Value = serde_json::from_str(&tdg_json).expect("valid TDG JSON");
     assert_eq!(doc["graph"]["time_unit"], "ns");
-    assert_eq!(doc["graph"]["cfg_schema_version"], "2.46");
+    assert_eq!(doc["graph"]["cfg_schema_version"], "2.47");
     assert_eq!(doc["configuration"]["num_cpus"], 1);
 
     let nodes = doc["nodes"].as_array().expect("nodes array");
