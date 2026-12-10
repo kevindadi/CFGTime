@@ -10,7 +10,7 @@ use cfgtime::cfg::{self, CfgFunction, ProgramCfg};
 use cfgtime::elf_view;
 use cfgtime::loader::{self, Image};
 use cfgtime::passes;
-use cfgtime::ptpn_bridge::{self, PtpnVerifyOptions};
+use cfgtime::ptpn_bridge::{self, AllocationObjective, PtpnPlanOptions, PtpnVerifyOptions};
 use cfgtime::tdg::{self, TdgExportOptions, TimeUnit};
 use cfgtime::text_report;
 use cfgtime::timing::parse_frequency;
@@ -89,9 +89,31 @@ struct Cli {
     #[arg(long)]
     verify_system: bool,
 
+    /// Run `CFGTime -> TDG -> PrioritizedTPN allocate` multi-core Pareto
+    /// allocation search and print an attributed core mapping report.
+    #[arg(long, conflicts_with = "verify_system")]
+    plan_system: bool,
+
+    /// Pareto allocation objective passed to `ptpn allocate` (requires
+    /// `--plan-system`).
+    #[arg(long, value_enum, requires = "plan_system")]
+    objective: Option<AllocationObjectiveArg>,
+
+    /// Maximum candidate allocations evaluated by `ptpn allocate` (requires
+    /// `--plan-system`).
+    #[arg(long, value_name = "N", requires = "plan_system")]
+    max_candidates: Option<usize>,
+
+    /// Override CPU core count for multi-core `--plan-system` allocation
+    /// search, expanding task `allowed_cores` to `0..N` (requires
+    /// `--plan-system`).
+    #[arg(long, value_name = "N", requires = "plan_system")]
+    num_cpus: Option<u32>,
+
     /// Explicit path to the `PrioritizedTPN` `ptpn` executable (requires
-    /// `--verify-system`). Falls back to `PTPN_BIN` and `PATH`.
-    #[arg(long, value_name = "PATH", requires = "verify_system")]
+    /// `--verify-system` or `--plan-system`). Falls back to `PTPN_BIN` and
+    /// `PATH`.
+    #[arg(long, value_name = "PATH")]
     ptpn_bin: Option<PathBuf>,
 
     /// Override preemption recovery cost (in `--time-unit`) passed to
@@ -196,6 +218,26 @@ impl From<TimeUnitArg> for TimeUnit {
             TimeUnitArg::Ns => Self::Ns,
             TimeUnitArg::Us => Self::Us,
             TimeUnitArg::Ms => Self::Ms,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+enum AllocationObjectiveArg {
+    #[value(name = "max-wcrt")]
+    Wcrt,
+    #[value(name = "max-utilization")]
+    Utilization,
+    #[value(name = "max-load")]
+    Load,
+}
+
+impl From<AllocationObjectiveArg> for AllocationObjective {
+    fn from(value: AllocationObjectiveArg) -> Self {
+        match value {
+            AllocationObjectiveArg::Wcrt => Self::MaxWcrt,
+            AllocationObjectiveArg::Utilization => Self::MaxUtilization,
+            AllocationObjectiveArg::Load => Self::MaxLoad,
         }
     }
 }
@@ -318,8 +360,12 @@ fn main() -> Result<()> {
     });
     let tdg_mode = cli.populate_tdg.is_some() || cli.view == View::Tdg;
     let verify_mode = cli.verify_system;
-    if verify_mode && cli.view == View::Elf {
-        anyhow::bail!("--verify-system cannot be combined with --view elf");
+    let plan_mode = cli.plan_system;
+    if cli.ptpn_bin.is_some() && !verify_mode && !plan_mode {
+        anyhow::bail!("--ptpn-bin requires --verify-system or --plan-system");
+    }
+    if (verify_mode || plan_mode) && cli.view == View::Elf {
+        anyhow::bail!("--verify-system and --plan-system cannot be combined with --view elf");
     }
     if cli.populate_tdg.is_some() && cli.view == View::Elf {
         anyhow::bail!("--populate-tdg cannot be combined with --view elf");
@@ -338,7 +384,7 @@ fn main() -> Result<()> {
             "--function, --all-functions, --reachable-from, --no-prune-runtime, --no-cfg-instructions, --require-safe, --flowfacts and --time-unit are not supported with --view elf"
         );
     }
-    if (tdg_mode || verify_mode)
+    if (tdg_mode || verify_mode || plan_mode)
         && (cli.function.is_some()
             || cli.all_functions
             || cli.reachable_from.is_some()
@@ -349,15 +395,17 @@ fn main() -> Result<()> {
             "--function, --all-functions, --reachable-from, --no-prune-runtime and --no-cfg-instructions are only supported with --view cfg"
         );
     }
-    if verify_mode && !matches!(format, OutputFormat::Json | OutputFormat::Text) {
-        anyhow::bail!("--verify-system only supports --format json or --format text");
+    if (verify_mode || plan_mode) && !matches!(format, OutputFormat::Json | OutputFormat::Text) {
+        anyhow::bail!(
+            "--verify-system and --plan-system only support --format json or --format text"
+        );
     }
-    if tdg_mode && !verify_mode && format != OutputFormat::Json {
+    if tdg_mode && !verify_mode && !plan_mode && format != OutputFormat::Json {
         anyhow::bail!("TDG export and --populate-tdg only support --format json");
     }
-    if cli.time_unit.is_some() && !tdg_mode && !verify_mode {
+    if cli.time_unit.is_some() && !tdg_mode && !verify_mode && !plan_mode {
         anyhow::bail!(
-            "--time-unit is only supported with --view tdg, --populate-tdg, or --verify-system"
+            "--time-unit is only supported with --view tdg, --populate-tdg, --verify-system, or --plan-system"
         );
     }
     let image =
@@ -402,25 +450,7 @@ fn main() -> Result<()> {
     };
     let analysis = analyze_with_cfg(&image, &options).context("analysis failed")?;
     if verify_mode {
-        let artifact_label = input
-            .file_name()
-            .and_then(std::ffi::OsStr::to_str)
-            .map(str::to_owned);
-        let tdg_options = TdgExportOptions {
-            time_unit: cli.time_unit.map(Into::into),
-            artifact_label,
-        };
-        let tdg_json = if let Some(template_path) = cli.populate_tdg.as_deref() {
-            let template_json = std::fs::read_to_string(template_path).with_context(|| {
-                format!("failed to read TDG template {}", template_path.display())
-            })?;
-            tdg::populate_tdg_json(&template_json, &analysis.cfg, &tdg_options)
-                .map_err(anyhow::Error::msg)?
-        } else {
-            tdg::export_tdg_json(&analysis.cfg, board_profile.as_ref(), &tdg_options)
-                .map_err(anyhow::Error::msg)?
-        };
-
+        let tdg_json = build_tdg_json_for_cli(&cli, input, &analysis.cfg, board_profile.as_ref())?;
         let freq_hz = tdg::program_frequency_hz(&analysis.cfg);
         let unit = tdg::resolve_time_unit(cli.time_unit.map(Into::into), freq_hz)
             .map_err(anyhow::Error::msg)?;
@@ -470,25 +500,49 @@ fn main() -> Result<()> {
         }
         return Ok(());
     }
+    if plan_mode {
+        let tdg_json = build_tdg_json_for_cli(&cli, input, &analysis.cfg, board_profile.as_ref())?;
+        let freq_hz = tdg::program_frequency_hz(&analysis.cfg);
+        let unit = tdg::resolve_time_unit(cli.time_unit.map(Into::into), freq_hz)
+            .map_err(anyhow::Error::msg)?;
+        let ptpn_bin = ptpn_bridge::resolve_ptpn_binary(cli.ptpn_bin.as_deref())
+            .map_err(anyhow::Error::msg)?;
+        let report = ptpn_bridge::plan_tdg_with_ptpn(
+            &tdg_json,
+            &analysis.cfg,
+            &PtpnPlanOptions {
+                ptpn_bin,
+                objective: cli
+                    .objective
+                    .map_or(AllocationObjective::MaxWcrt, Into::into),
+                max_candidates: cli.max_candidates,
+                require_certified_wcet: cli.require_safe,
+                num_cpus: cli.num_cpus,
+                time_unit: unit,
+            },
+        )
+        .map_err(anyhow::Error::msg)?;
+
+        let rendered = match format {
+            OutputFormat::Json => {
+                ptpn_bridge::render_plan_json(&report).map_err(anyhow::Error::msg)?
+            }
+            OutputFormat::Text => ptpn_bridge::render_plan_text(&report),
+            OutputFormat::Dot | OutputFormat::Mermaid => {
+                unreachable!("validated --plan-system format")
+            }
+        };
+        write_rendered(&cli, &rendered)?;
+        if !report.feasible {
+            anyhow::bail!(
+                "multi-core allocation planning found no feasible assignment (reason={})",
+                report.reason.as_deref().unwrap_or("infeasible")
+            );
+        }
+        return Ok(());
+    }
     if tdg_mode {
-        let artifact_label = input
-            .file_name()
-            .and_then(std::ffi::OsStr::to_str)
-            .map(str::to_owned);
-        let tdg_options = TdgExportOptions {
-            time_unit: cli.time_unit.map(Into::into),
-            artifact_label,
-        };
-        let rendered = if let Some(template_path) = cli.populate_tdg.as_deref() {
-            let template_json = std::fs::read_to_string(template_path).with_context(|| {
-                format!("failed to read TDG template {}", template_path.display())
-            })?;
-            tdg::populate_tdg_json(&template_json, &analysis.cfg, &tdg_options)
-                .map_err(anyhow::Error::msg)?
-        } else {
-            tdg::export_tdg_json(&analysis.cfg, board_profile.as_ref(), &tdg_options)
-                .map_err(anyhow::Error::msg)?
-        };
+        let rendered = build_tdg_json_for_cli(&cli, input, &analysis.cfg, board_profile.as_ref())?;
         write_rendered(&cli, &rendered)?;
         return Ok(());
     }
@@ -534,4 +588,27 @@ fn main() -> Result<()> {
         );
     }
     Ok(())
+}
+
+fn build_tdg_json_for_cli(
+    cli: &Cli,
+    input: &Path,
+    program: &ProgramCfg,
+    board_profile: Option<&BoardProfile>,
+) -> Result<String> {
+    let artifact_label = input
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .map(str::to_owned);
+    let tdg_options = TdgExportOptions {
+        time_unit: cli.time_unit.map(Into::into),
+        artifact_label,
+    };
+    if let Some(template_path) = cli.populate_tdg.as_deref() {
+        let template_json = std::fs::read_to_string(template_path)
+            .with_context(|| format!("failed to read TDG template {}", template_path.display()))?;
+        tdg::populate_tdg_json(&template_json, program, &tdg_options).map_err(anyhow::Error::msg)
+    } else {
+        tdg::export_tdg_json(program, board_profile, &tdg_options).map_err(anyhow::Error::msg)
+    }
 }

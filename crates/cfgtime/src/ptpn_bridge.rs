@@ -176,6 +176,152 @@ pub struct AttributedTaskResult {
     pub witness: Vec<WitnessStepAttribution>,
 }
 
+/// Actionable scheduling or code-refactoring advisory derived from a verification
+/// counterexample / witness decomposition.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct VerificationAdvisory {
+    /// Target task identifier.
+    pub task_id: String,
+    /// Bottleneck category (`"queueing-or-cooperative-blocking"`,
+    /// `"preemption-crpd"`, `"lock-contention"`, `"spin-contention"`,
+    /// `"execution-wcet"`).
+    pub category: String,
+    /// Severity level (`"critical"` or `"warning"`).
+    pub severity: String,
+    /// Quantified bottleneck observation.
+    pub summary: String,
+    /// Concrete remediation guidance.
+    pub recommendation: String,
+    /// DWARF `file:line` source location associated with the task, if known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+/// Optimization objective passed to `ptpn allocate --objective`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AllocationObjective {
+    /// Minimize worst-case response time across all tasks.
+    MaxWcrt,
+    /// Minimize peak single-core CPU utilization.
+    MaxUtilization,
+    /// Minimize peak single-core load.
+    MaxLoad,
+}
+
+impl AllocationObjective {
+    /// Returns the CLI / JSON name expected by `PrioritizedTPN`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::MaxWcrt => "max-wcrt",
+            Self::MaxUtilization => "max-utilization",
+            Self::MaxLoad => "max-load",
+        }
+    }
+}
+
+/// Options passed to `plan_tdg_with_ptpn`.
+#[derive(Clone, Debug)]
+pub struct PtpnPlanOptions {
+    /// Path to the `PrioritizedTPN` `ptpn` CLI executable.
+    pub ptpn_bin: PathBuf,
+    /// Pareto search objective.
+    pub objective: AllocationObjective,
+    /// Optional evaluation cap passed via `--max-candidates`.
+    pub max_candidates: Option<usize>,
+    /// Require all tasks to carry `"wcet_kind": "certified"`.
+    pub require_certified_wcet: bool,
+    /// Optional core-count override applied cleanly to TDG before `allocate`.
+    pub num_cpus: Option<u32>,
+    /// Integer time unit matching the TDG document.
+    pub time_unit: TimeUnit,
+}
+
+/// One task-to-core assignment annotated with `CFGTime` ELF & DWARF metadata.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct AttributedCoreAssignment {
+    /// TDG task identifier.
+    pub task_id: String,
+    /// Assigned CPU core index.
+    pub core: u32,
+    /// Matched `CFGTime` `FunctionId`, if found.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub function_id: Option<String>,
+    /// Entry address (`0x...`) of the matched ELF function, if found.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    /// DWARF `file:line` source location of the matched ELF function, if known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// TDG `wcet_kind` provenance (`"certified"`, `"model"`, ...).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wcet_kind: Option<String>,
+}
+
+/// One evaluated Pareto or best allocation candidate from `ptpn allocate`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AllocationCandidateView {
+    /// Per-task core assignment.
+    pub assignment: Vec<AttributedCoreAssignment>,
+    /// Whether this candidate is schedulable without deadlocks or misses.
+    pub feasible: bool,
+    /// Whether `PrioritizedTPN` reachability was exact for this candidate.
+    pub analysis_exact: bool,
+    /// Maximum worst-case response time across tasks (`None` if unbounded).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_wcrt: Option<i64>,
+    /// Maximum single-core utilization ratio across cores.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_utilization: Option<f64>,
+    /// Maximum core load metric across cores.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_core_load: Option<f64>,
+    /// Explored state-class count.
+    pub states: u64,
+    /// Deadlock state count.
+    pub deadlock_states: u64,
+    /// Deadline miss count.
+    pub deadline_misses: u64,
+}
+
+/// End-to-end `CFGTime` + `PrioritizedTPN allocate` multi-core Pareto planning report.
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SystemPlanReport {
+    /// Whether `ptpn check` and `ptpn allocate` completed cleanly.
+    pub ok: bool,
+    /// Whether a feasible core allocation was found.
+    pub feasible: bool,
+    /// Whether all TDG tasks carry `"wcet_kind": "certified"`.
+    pub all_certified: bool,
+    /// Allocation search objective (`"max-wcrt"`, `"max-utilization"`, `"max-load"`).
+    pub objective: String,
+    /// Search strategy reported by `PrioritizedTPN` (`"exhaustive"` / `"heuristic"`).
+    pub strategy: String,
+    /// Whether the search space was completely explored without truncation.
+    pub complete: bool,
+    /// Number of candidate allocations evaluated.
+    pub evaluated: u64,
+    /// Number of feasible candidate allocations found.
+    pub feasible_count: u64,
+    /// CPU core count configured in the TDG (`configuration.num_cpus`).
+    pub num_cpus: u32,
+    /// Effective integer time unit (`"cycles"`, `"ns"`, `"us"`, `"ms"`).
+    pub time_unit: String,
+    /// Search termination / infeasibility explanation reported by `ptpn allocate`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Best feasible candidate selected for `objective`, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub best: Option<AllocationCandidateView>,
+    /// Non-dominated Pareto frontier candidates.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pareto: Vec<AllocationCandidateView>,
+    /// Raw diagnostic entries emitted by `PrioritizedTPN`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub diagnostics: Vec<Value>,
+}
+
 /// End-to-end `CFGTime` + `PrioritizedTPN` verification report.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct SystemVerificationReport {
@@ -200,6 +346,9 @@ pub struct SystemVerificationReport {
     pub deadline_misses: u64,
     /// Per-task attributed timing and response-time results.
     pub tasks: Vec<AttributedTaskResult>,
+    /// Actionable bottleneck advisories synthesized from `wcrt_decomposition`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub advisories: Vec<VerificationAdvisory>,
     /// Raw diagnostic entries emitted by `PrioritizedTPN`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub diagnostics: Vec<Value>,
@@ -569,6 +718,7 @@ pub fn build_verification_report(
         .and_then(|env| env.get("ok"))
         .and_then(Value::as_bool)
         .unwrap_or(schedulable && deadlock_states == 0);
+    let advisories = synthesize_advisories(&attributed_tasks);
 
     Ok(SystemVerificationReport {
         ok,
@@ -581,8 +731,112 @@ pub fn build_verification_report(
         deadlock_states,
         deadline_misses,
         tasks: attributed_tasks,
+        advisories,
         diagnostics,
     })
+}
+
+fn synthesize_advisories(tasks: &[AttributedTaskResult]) -> Vec<VerificationAdvisory> {
+    let mut advisories = Vec::new();
+    for task in tasks {
+        let missed = task.deadline_missed == Some(true);
+        let severity = if missed { "critical" } else { "warning" };
+        let Some(dec) = &task.wcrt_decomposition else {
+            continue;
+        };
+        if !dec.available {
+            continue;
+        }
+        let mut emitted_for_task = false;
+        if dec.initial_queue > 0 && (missed || dec.initial_queue >= dec.service_time) {
+            emitted_for_task = true;
+            advisories.push(VerificationAdvisory {
+                task_id: task.task_id.clone(),
+                category: "queueing-or-cooperative-blocking".to_owned(),
+                severity: severity.to_owned(),
+                summary: format!(
+                    "initial_queue delay is {} out of total_response {}",
+                    dec.initial_queue, dec.total_response
+                ),
+                recommendation: "Promote this task to a higher-priority InterruptExecutor / preemptive core or insert `embassy_futures::yield_now().await` in long blocking poll steps."
+                    .to_owned(),
+                source: task.source.clone(),
+            });
+        }
+        if dec.recovery_time > 0
+            && (dec.recovery_time.saturating_mul(4) >= dec.total_response || missed)
+        {
+            emitted_for_task = true;
+            advisories.push(VerificationAdvisory {
+                task_id: task.task_id.clone(),
+                category: "preemption-crpd".to_owned(),
+                severity: severity.to_owned(),
+                summary: format!(
+                    "CRPD cache recovery overhead adds {} ({} preemption resumption(s))",
+                    dec.recovery_time, dec.true_resumptions
+                ),
+                recommendation: "Reduce cross-task cache eviction by co-locating or isolating preempting ISRs across cores via `--plan-system` or adjusting task priorities."
+                    .to_owned(),
+                source: task.source.clone(),
+            });
+        }
+        if dec.spin_wait > 0 {
+            emitted_for_task = true;
+            let lock_note = first_lock_label(&task.witness);
+            advisories.push(VerificationAdvisory {
+                task_id: task.task_id.clone(),
+                category: "spin-contention".to_owned(),
+                severity: severity.to_owned(),
+                summary: format!("spin_wait busy-waiting adds {}{lock_note}", dec.spin_wait),
+                recommendation: "Shorten cross-core spin::Mutex critical sections or co-allocate contending tasks onto the same core using `--plan-system`."
+                    .to_owned(),
+                source: task.source.clone(),
+            });
+        }
+        if dec.lock_wait > 0 {
+            emitted_for_task = true;
+            let lock_note = first_lock_label(&task.witness);
+            advisories.push(VerificationAdvisory {
+                task_id: task.task_id.clone(),
+                category: "lock-contention".to_owned(),
+                severity: severity.to_owned(),
+                summary: format!("blocking lock_wait adds {}{lock_note}", dec.lock_wait),
+                recommendation: "Consider SRP/PCP ceiling tuning or trimming the critical-section duration holding the shared mutex."
+                    .to_owned(),
+                source: task.source.clone(),
+            });
+        }
+        if missed && !emitted_for_task {
+            let category = if dec.interruption_time > dec.service_time {
+                "preemption-crpd"
+            } else {
+                "execution-wcet"
+            };
+            advisories.push(VerificationAdvisory {
+                task_id: task.task_id.clone(),
+                category: category.to_owned(),
+                severity: "critical".to_owned(),
+                summary: format!(
+                    "task missed deadline {} with wcrt {:?} (service={}, interrupt={})",
+                    task.deadline.unwrap_or_default(),
+                    task.wcrt,
+                    dec.service_time,
+                    dec.interruption_time
+                ),
+                recommendation: "Optimize hot basic blocks on the WCET path or redistribute workload across cores via `--plan-system`."
+                    .to_owned(),
+                source: task.source.clone(),
+            });
+        }
+    }
+    advisories
+}
+
+fn first_lock_label(witness: &[WitnessStepAttribution]) -> String {
+    witness
+        .iter()
+        .find_map(|step| step.lock.as_deref())
+        .map_or_else(String::new, |lock| format!(" on lock `{lock}`"))
 }
 
 fn extract_tdg_tasks(tdg: &Value) -> BTreeMap<String, TdgTaskMeta> {
@@ -849,80 +1103,548 @@ pub fn render_text(report: &SystemVerificationReport) -> String {
     );
 
     if !report.tasks.is_empty() {
-        let _ = writeln!(out, "\n-- Tasks --");
-        for task in &report.tasks {
-            let fn_loc = match (&task.function_id, &task.address, &task.source) {
-                (Some(fid), Some(addr), Some(src)) => format!("{fid} @ {addr} ({src})"),
-                (Some(fid), Some(addr), None) => format!("{fid} @ {addr}"),
-                _ => task
-                    .symbol
-                    .clone()
-                    .unwrap_or_else(|| "(unmapped)".to_owned()),
-            };
+        render_attributed_tasks(&mut out, &report.tasks);
+    }
+
+    if !report.advisories.is_empty() {
+        let _ = writeln!(out, "\n-- Advisories --");
+        for advisory in &report.advisories {
+            let src = advisory
+                .source
+                .as_deref()
+                .map_or_else(String::new, |s| format!(" @ {s}"));
             let _ = writeln!(
                 out,
-                "* {} [{}] -> {} (kind={})",
-                task.task_id,
-                task.verdict.as_deref().unwrap_or("unassessed"),
-                fn_loc,
-                task.wcet_kind.as_deref().unwrap_or("unknown")
+                "  [{}] {} ({}){src}: {} -> {}",
+                advisory.severity,
+                advisory.task_id,
+                advisory.category,
+                advisory.summary,
+                advisory.recommendation
             );
+        }
+    }
+
+    render_ptpn_diagnostics(&mut out, &report.diagnostics);
+    out
+}
+
+fn render_attributed_tasks(out: &mut String, tasks: &[AttributedTaskResult]) {
+    let _ = writeln!(out, "\n-- Tasks --");
+    for task in tasks {
+        let fn_loc = match (&task.function_id, &task.address, &task.source) {
+            (Some(fid), Some(addr), Some(src)) => format!("{fid} @ {addr} ({src})"),
+            (Some(fid), Some(addr), None) => format!("{fid} @ {addr}"),
+            _ => task
+                .symbol
+                .clone()
+                .unwrap_or_else(|| "(unmapped)".to_owned()),
+        };
+        let _ = writeln!(
+            out,
+            "* {} [{}] -> {} (kind={})",
+            task.task_id,
+            task.verdict.as_deref().unwrap_or("unassessed"),
+            fn_loc,
+            task.wcet_kind.as_deref().unwrap_or("unknown")
+        );
+        let _ = writeln!(
+            out,
+            "    bcet={:?}, wcet={:?}, wcrt={:?}, bcrt={:?}, slack={:?}, preemptions={}",
+            task.bcet, task.wcet, task.wcrt, task.bcrt, task.slack, task.max_preemptions
+        );
+        if let Some(dec) = &task.wcrt_decomposition
+            && dec.available
+        {
             let _ = writeln!(
                 out,
-                "    bcet={:?}, wcet={:?}, wcrt={:?}, bcrt={:?}, slack={:?}, preemptions={}",
-                task.bcet, task.wcet, task.wcrt, task.bcrt, task.slack, task.max_preemptions
+                "    decomposition: total={}, service={}, interrupt={}, recovery={}, lock={}, spin={}, resumptions={}",
+                dec.total_response,
+                dec.service_time,
+                dec.interruption_time,
+                dec.recovery_time,
+                dec.lock_wait,
+                dec.spin_wait,
+                dec.true_resumptions
             );
-            if let Some(dec) = &task.wcrt_decomposition
-                && dec.available
-            {
+        }
+        if !task.witness.is_empty() {
+            let _ = writeln!(out, "    witness ({} step(s)):", task.witness.len());
+            for step in task.witness.iter().take(12) {
+                let dur = step
+                    .duration
+                    .map_or_else(String::new, |d| format!(" (+{d})"));
+                let src = step
+                    .source
+                    .as_deref()
+                    .map_or_else(String::new, |s| format!(" @ {s}"));
+                let lock = step
+                    .lock
+                    .as_deref()
+                    .map_or_else(String::new, |l| format!(" [lock={l}]"));
+                let _ = writeln!(out, "      - {}{dur}{src}{lock}", step.transition);
+            }
+            if task.witness.len() > 12 {
                 let _ = writeln!(
                     out,
-                    "    decomposition: total={}, service={}, interrupt={}, recovery={}, lock={}, spin={}, resumptions={}",
-                    dec.total_response,
-                    dec.service_time,
-                    dec.interruption_time,
-                    dec.recovery_time,
-                    dec.lock_wait,
-                    dec.spin_wait,
-                    dec.true_resumptions
+                    "      ... {} more witness step(s)",
+                    task.witness.len() - 12
                 );
             }
-            if !task.witness.is_empty() {
-                let _ = writeln!(out, "    witness ({} step(s)):", task.witness.len());
-                for step in task.witness.iter().take(12) {
-                    let dur = step
-                        .duration
-                        .map_or_else(String::new, |d| format!(" (+{d})"));
-                    let src = step
-                        .source
-                        .as_deref()
-                        .map_or_else(String::new, |s| format!(" @ {s}"));
-                    let lock = step
-                        .lock
-                        .as_deref()
-                        .map_or_else(String::new, |l| format!(" [lock={l}]"));
-                    let _ = writeln!(out, "      - {}{dur}{src}{lock}", step.transition);
+        }
+    }
+}
+
+fn render_ptpn_diagnostics(out: &mut String, diagnostics: &[Value]) {
+    if diagnostics.is_empty() {
+        return;
+    }
+    let _ = writeln!(out, "\n-- PrioritizedTPN Diagnostics --");
+    for diag in diagnostics {
+        let code = diag.get("code").and_then(Value::as_str).unwrap_or("?");
+        let sev = diag.get("severity").and_then(Value::as_str).unwrap_or("?");
+        let msg = diag.get("message").and_then(Value::as_str).unwrap_or("");
+        let _ = writeln!(out, "  [{sev}] {code}: {msg}");
+    }
+}
+
+/// Overrides `configuration.num_cpus` and expands task `allowed_cores` domains
+/// so `ptpn allocate` can search across `0..num_cpus`.
+///
+/// # Errors
+///
+/// Returns an error if `num_cpus == 0` or `tdg_json` fails JSON parsing.
+pub fn apply_num_cpus_to_tdg(tdg_json: &str, num_cpus: u32) -> Result<String, String> {
+    if num_cpus == 0 {
+        return Err("--num-cpus must be at least 1".to_owned());
+    }
+    let mut doc: Value = serde_json::from_str(tdg_json)
+        .map_err(|error| format!("invalid TDG JSON while setting num_cpus: {error}"))?;
+    let all_cores: Vec<Value> = (0..num_cpus).map(Value::from).collect();
+
+    if let Some(root_obj) = doc.as_object_mut() {
+        let config = root_obj
+            .entry("configuration")
+            .or_insert_with(|| Value::Object(serde_json::Map::new()));
+        if let Some(cfg_obj) = config.as_object_mut() {
+            cfg_obj.insert("num_cpus".to_owned(), Value::from(num_cpus));
+        }
+
+        let nodes_val = if root_obj.contains_key("nodes") {
+            root_obj.get_mut("nodes")
+        } else {
+            root_obj.get_mut("tasks")
+        };
+        if let Some(Value::Array(nodes)) = nodes_val {
+            for node in nodes {
+                let Some(obj) = node.as_object_mut() else {
+                    continue;
+                };
+                let is_task = obj
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .is_none_or(|kind| kind == "task");
+                if !is_task {
+                    continue;
                 }
-                if task.witness.len() > 12 {
-                    let _ = writeln!(
-                        out,
-                        "      ... {} more witness step(s)",
-                        task.witness.len() - 12
-                    );
+                let current_core = obj.get("core").and_then(Value::as_u64).unwrap_or(0);
+                if current_core >= u64::from(num_cpus) {
+                    obj.insert("core".to_owned(), Value::from(0_u32));
+                }
+                let valid_existing_allowed = obj
+                    .get("allowed_cores")
+                    .and_then(Value::as_array)
+                    .is_some_and(|arr| {
+                        !arr.is_empty()
+                            && arr
+                                .iter()
+                                .all(|v| v.as_u64().is_some_and(|c| c < u64::from(num_cpus)))
+                    });
+                if !valid_existing_allowed {
+                    obj.insert("allowed_cores".to_owned(), Value::Array(all_cores.clone()));
+                } else if let Some(allowed) = obj.get("allowed_cores").and_then(Value::as_array)
+                    && !allowed
+                        .iter()
+                        .any(|v| v.as_u64() == Some(current_core.min(u64::from(num_cpus) - 1)))
+                    && let Some(first_allowed) = allowed.first().cloned()
+                {
+                    obj.insert("core".to_owned(), first_allowed);
                 }
             }
         }
     }
 
-    if !report.diagnostics.is_empty() {
-        let _ = writeln!(out, "\n-- PrioritizedTPN Diagnostics --");
-        for diag in &report.diagnostics {
-            let code = diag.get("code").and_then(Value::as_str).unwrap_or("?");
-            let sev = diag.get("severity").and_then(Value::as_str).unwrap_or("?");
-            let msg = diag.get("message").and_then(Value::as_str).unwrap_or("");
-            let _ = writeln!(out, "  [{sev}] {code}: {msg}");
+    serde_json::to_string_pretty(&doc).map_err(|error| error.to_string())
+}
+
+/// Runs `ptpn check` and `ptpn allocate` on `tdg_json`, then attributes the
+/// resulting Pareto core assignments back to `program`.
+///
+/// # Errors
+///
+/// Returns an error if temporary files cannot be written, `ptpn check` rejects
+/// the TDG model, `ptpn allocate` fails without writing an allocation report,
+/// or JSON parsing fails.
+pub fn plan_tdg_with_ptpn(
+    tdg_json: &str,
+    program: &ProgramCfg,
+    options: &PtpnPlanOptions,
+) -> Result<SystemPlanReport, String> {
+    let effective_tdg = if let Some(num_cpus) = options.num_cpus {
+        apply_num_cpus_to_tdg(tdg_json, num_cpus)?
+    } else {
+        tdg_json.to_owned()
+    };
+
+    let temp = TempDirGuard::create()?;
+    let tdg_path = temp.path.join("model.tdg.json");
+    let alloc_path = temp.path.join("allocation.json");
+
+    std::fs::write(&tdg_path, effective_tdg.as_bytes()).map_err(|error| {
+        format!(
+            "failed to write temporary TDG model {}: {error}",
+            tdg_path.display()
+        )
+    })?;
+
+    let check_output = Command::new(&options.ptpn_bin)
+        .arg("check")
+        .arg("-f")
+        .arg(&tdg_path)
+        .arg("--diagnostics")
+        .arg("json")
+        .output()
+        .map_err(|error| {
+            format!(
+                "failed to execute {} check: {error}",
+                options.ptpn_bin.display()
+            )
+        })?;
+    if !check_output.status.success() {
+        let stdout = String::from_utf8_lossy(&check_output.stdout);
+        let stderr = String::from_utf8_lossy(&check_output.stderr);
+        let summary = summarize_ptpn_failure(&stdout, &stderr);
+        return Err(format!(
+            "`ptpn check` failed (exit {:?}): {summary}",
+            check_output.status.code()
+        ));
+    }
+
+    let mut cmd = Command::new(&options.ptpn_bin);
+    cmd.arg("allocate")
+        .arg("-f")
+        .arg(&tdg_path)
+        .arg("-o")
+        .arg(&alloc_path)
+        .arg("--objective")
+        .arg(options.objective.as_str())
+        .arg("--diagnostics")
+        .arg("json");
+    if let Some(max_candidates) = options.max_candidates {
+        cmd.arg("--max-candidates").arg(max_candidates.to_string());
+    }
+    if options.require_certified_wcet {
+        cmd.arg("--require-certified-wcet");
+    }
+
+    let alloc_output = cmd.output().map_err(|error| {
+        format!(
+            "failed to execute {} allocate: {error}",
+            options.ptpn_bin.display()
+        )
+    })?;
+
+    let stdout_str = String::from_utf8_lossy(&alloc_output.stdout).into_owned();
+    let stderr_str = String::from_utf8_lossy(&alloc_output.stderr).into_owned();
+    let diagnostics_json = if stdout_str.trim().is_empty() {
+        None
+    } else {
+        Some(stdout_str.as_str())
+    };
+
+    if !alloc_path.is_file() {
+        let summary = summarize_ptpn_failure(&stdout_str, &stderr_str);
+        return Err(format!(
+            "`ptpn allocate` exited ({:?}) without writing allocation report JSON: {summary}",
+            alloc_output.status.code()
+        ));
+    }
+
+    let allocation_json = std::fs::read_to_string(&alloc_path).map_err(|error| {
+        format!(
+            "failed to read `ptpn allocate` JSON {}: {error}",
+            alloc_path.display()
+        )
+    })?;
+
+    build_plan_report(
+        &effective_tdg,
+        &allocation_json,
+        diagnostics_json,
+        program,
+        options.time_unit,
+    )
+}
+
+/// Attributes a `PrioritizedTPN` `allocate` JSON report against `tdg_json` and
+/// `CFGTime` [`ProgramCfg`].
+///
+/// # Errors
+///
+/// Returns an error if `tdg_json`, `allocation_json`, or non-empty
+/// `diagnostics_json` fails JSON parsing.
+pub fn build_plan_report(
+    tdg_json: &str,
+    allocation_json: &str,
+    diagnostics_json: Option<&str>,
+    program: &ProgramCfg,
+    time_unit: TimeUnit,
+) -> Result<SystemPlanReport, String> {
+    let tdg: Value =
+        serde_json::from_str(tdg_json).map_err(|error| format!("invalid TDG JSON: {error}"))?;
+    let alloc: Value = serde_json::from_str(allocation_json)
+        .map_err(|error| format!("invalid allocation JSON: {error}"))?;
+    let diag_env: Option<Value> = diagnostics_json
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(|text| {
+            serde_json::from_str(text).map_err(|error| format!("invalid diagnostics JSON: {error}"))
+        })
+        .transpose()?;
+
+    let tdg_tasks = extract_tdg_tasks(&tdg);
+    let mut function_by_task: BTreeMap<String, Option<&CfgFunction>> = BTreeMap::new();
+    for (task_id, meta) in &tdg_tasks {
+        function_by_task.insert(task_id.clone(), match_function_for_task(meta, program));
+    }
+
+    let search = alloc.get("search");
+    let objective = search
+        .and_then(|s| s.get("objective"))
+        .and_then(Value::as_str)
+        .unwrap_or("max-wcrt")
+        .to_owned();
+    let strategy = search
+        .and_then(|s| s.get("strategy"))
+        .and_then(Value::as_str)
+        .unwrap_or("exhaustive")
+        .to_owned();
+    let complete = search
+        .and_then(|s| s.get("complete"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let evaluated = search
+        .and_then(|s| s.get("evaluated"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let feasible_count = search
+        .and_then(|s| s.get("feasible_count"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let reason = search
+        .and_then(|s| s.get("reason"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let all_certified = alloc
+        .get("timing_model")
+        .and_then(|t| t.get("all_certified"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let num_cpus = tdg
+        .get("configuration")
+        .and_then(|c| c.get("num_cpus"))
+        .and_then(Value::as_u64)
+        .and_then(|n| u32::try_from(n).ok())
+        .unwrap_or(1);
+
+    let best = alloc
+        .get("best")
+        .filter(|v| !v.is_null())
+        .map(|v| parse_candidate_view(v, &tdg_tasks, &function_by_task, program));
+    let pareto = alloc
+        .get("pareto")
+        .and_then(Value::as_array)
+        .map_or_else(Vec::new, |items| {
+            items
+                .iter()
+                .map(|v| parse_candidate_view(v, &tdg_tasks, &function_by_task, program))
+                .collect()
+        });
+
+    let feasible = best.as_ref().is_some_and(|candidate| candidate.feasible);
+    let diagnostics = diag_env
+        .as_ref()
+        .and_then(|env| env.get("diagnostics"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let ok = diag_env
+        .as_ref()
+        .and_then(|env| env.get("ok"))
+        .and_then(Value::as_bool)
+        .unwrap_or(feasible);
+
+    Ok(SystemPlanReport {
+        ok,
+        feasible,
+        all_certified,
+        objective,
+        strategy,
+        complete,
+        evaluated,
+        feasible_count,
+        num_cpus,
+        time_unit: time_unit.as_str().to_owned(),
+        reason,
+        best,
+        pareto,
+        diagnostics,
+    })
+}
+
+fn parse_candidate_view(
+    val: &Value,
+    tdg_tasks: &BTreeMap<String, TdgTaskMeta>,
+    function_by_task: &BTreeMap<String, Option<&CfgFunction>>,
+    program: &ProgramCfg,
+) -> AllocationCandidateView {
+    let assignment =
+        val.get("assignment")
+            .and_then(Value::as_array)
+            .map_or_else(Vec::new, |items| {
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        let task_id = item.get("task").and_then(Value::as_str)?.to_owned();
+                        let core = item
+                            .get("core")
+                            .and_then(Value::as_u64)
+                            .and_then(|c| u32::try_from(c).ok())?;
+                        let meta = tdg_tasks.get(&task_id);
+                        let func = function_by_task
+                            .get(&task_id)
+                            .copied()
+                            .flatten()
+                            .or_else(|| find_function_by_name(&task_id, program));
+                        Some(AttributedCoreAssignment {
+                            task_id,
+                            core,
+                            function_id: func.map(|f| f.id.as_str().to_owned()),
+                            address: func.map(|f| format!("0x{:x}", f.address)),
+                            source: func.and_then(format_function_source),
+                            wcet_kind: meta.and_then(|m| m.wcet_kind.clone()),
+                        })
+                    })
+                    .collect()
+            });
+
+    AllocationCandidateView {
+        assignment,
+        feasible: val
+            .get("feasible")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        analysis_exact: val
+            .get("analysis_exact")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        max_wcrt: val.get("max_wcrt").and_then(Value::as_i64),
+        max_utilization: val.get("max_utilization").and_then(Value::as_f64),
+        max_core_load: val.get("max_core_load").and_then(Value::as_f64),
+        states: val.get("states").and_then(Value::as_u64).unwrap_or(0),
+        deadlock_states: val
+            .get("deadlock_states")
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
+        deadline_misses: val
+            .get("deadline_misses")
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
+    }
+}
+
+/// Renders [`SystemPlanReport`] as pretty-printed JSON.
+///
+/// # Errors
+///
+/// Returns an error if serialization fails.
+pub fn render_plan_json(report: &SystemPlanReport) -> Result<String, String> {
+    serde_json::to_string_pretty(report).map_err(|error| error.to_string())
+}
+
+/// Renders [`SystemPlanReport`] as a concise human-readable multi-core mapping
+/// report.
+#[must_use]
+pub fn render_plan_text(report: &SystemPlanReport) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "=== cfgtime + PrioritizedTPN Multi-Core Plan ===");
+    let _ = writeln!(out, "ok: {}", report.ok);
+    let _ = writeln!(out, "feasible: {}", report.feasible);
+    let _ = writeln!(out, "all_certified: {}", report.all_certified);
+    let _ = writeln!(
+        out,
+        "objective: {}, strategy: {} (complete={}), evaluated: {}, feasible: {}, num_cpus: {}, time_unit: {}",
+        report.objective,
+        report.strategy,
+        report.complete,
+        report.evaluated,
+        report.feasible_count,
+        report.num_cpus,
+        report.time_unit
+    );
+    if let Some(reason) = &report.reason {
+        let _ = writeln!(out, "reason: {reason}");
+    }
+
+    if let Some(best) = &report.best {
+        let _ = writeln!(
+            out,
+            "\n-- Best Allocation (max_wcrt={:?} {}, max_util={:?}, states={}) --",
+            best.max_wcrt, report.time_unit, best.max_utilization, best.states
+        );
+        for item in &best.assignment {
+            let fn_loc = match (&item.function_id, &item.address, &item.source) {
+                (Some(fid), Some(addr), Some(src)) => format!("{fid} @ {addr} ({src})"),
+                (Some(fid), Some(addr), None) => format!("{fid} @ {addr}"),
+                _ => "(unmapped)".to_owned(),
+            };
+            let _ = writeln!(
+                out,
+                "  * {} -> core {}  [{} | kind={}]",
+                item.task_id,
+                item.core,
+                fn_loc,
+                item.wcet_kind.as_deref().unwrap_or("unknown")
+            );
         }
     }
+
+    if !report.pareto.is_empty() {
+        let _ = writeln!(
+            out,
+            "\n-- Pareto Frontier ({} candidate(s)) --",
+            report.pareto.len()
+        );
+        for (idx, cand) in report.pareto.iter().enumerate() {
+            let mapping: Vec<String> = cand
+                .assignment
+                .iter()
+                .map(|a| format!("{}=c{}", a.task_id, a.core))
+                .collect();
+            let _ = writeln!(
+                out,
+                "  #{}: [{}] max_wcrt={:?}, max_util={:?}, feasible={}",
+                idx + 1,
+                mapping.join(", "),
+                cand.max_wcrt,
+                cand.max_utilization,
+                cand.feasible
+            );
+        }
+    }
+
+    render_ptpn_diagnostics(&mut out, &report.diagnostics);
 
     out
 }
