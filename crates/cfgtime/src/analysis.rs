@@ -2991,7 +2991,7 @@ impl<'a> Analyzer<'a> {
             explicit_roots.push(self.image.canonical_address(vector.handler));
         }
         let board_for_ai = self.timing.as_ref().and_then(TimingCostModel::profile);
-        crate::value_ai::analyze_and_resolve_memory(
+        let ai_summaries = crate::value_ai::analyze_and_resolve_memory(
             &mut program_cfg,
             self.image,
             &self.decoded_by_function,
@@ -3345,6 +3345,7 @@ impl<'a> Analyzer<'a> {
                     &program_cfg,
                     self.image,
                     &self.decoded_by_function,
+                    Some(&ai_summaries),
                 );
                 facts.apply_inferred_branches(dead_branches);
             }

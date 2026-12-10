@@ -21,7 +21,9 @@ use petgraph::Direction;
 use petgraph::stable_graph::NodeIndex;
 use petgraph::visit::EdgeRef;
 
-use crate::arch::{DecodedInsn, MemoryWriteSource, ValueSource, normalize_register};
+use crate::arch::{
+    DecodedInsn, MemoryWriteSource, ValueSource, argument_register, normalize_register,
+};
 use crate::board_profile::BoardProfile;
 use crate::cfg::{CfgEdgeKind, CfgFunction, CfgMemoryResolution, CfgTerminator, ProgramCfg};
 use crate::flow_facts::BranchOutcome;
@@ -694,6 +696,12 @@ struct FunctionAiSummary {
     entry_states: BTreeMap<NodeIndex, AbstractState>,
     #[allow(dead_code)]
     min_sp_offset: i64,
+}
+
+/// Converged interprocedural abstract-interpretation summaries across a program.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ProgramAiSummaries {
+    summaries: BTreeMap<FunctionId, FunctionAiSummary>,
 }
 
 #[must_use]
@@ -1382,11 +1390,25 @@ fn refine_interval_by_predicate(
     lhs.intersect(constraint)
 }
 
-#[allow(clippy::too_many_lines)]
 fn solve_function_ai(
     function: &CfgFunction,
     decoded_by_fn: &BTreeMap<u64, Vec<DecodedInsn>>,
     image: &Image,
+) -> Option<FunctionAiSummary> {
+    solve_function_ai_with_entry(
+        function,
+        decoded_by_fn,
+        image,
+        &AbstractState::entry(image.arch),
+    )
+}
+
+#[allow(clippy::too_many_lines)]
+fn solve_function_ai_with_entry(
+    function: &CfgFunction,
+    decoded_by_fn: &BTreeMap<u64, Vec<DecodedInsn>>,
+    image: &Image,
+    initial_entry: &AbstractState,
 ) -> Option<FunctionAiSummary> {
     let entry = function.cfg.entry?;
     let decoded = decoded_by_fn.get(&function.address)?;
@@ -1396,7 +1418,7 @@ fn solve_function_ai(
     let thresholds = collect_function_thresholds(decoded, bits);
 
     let mut entry_states: BTreeMap<NodeIndex, AbstractState> = BTreeMap::new();
-    entry_states.insert(entry, AbstractState::entry(image.arch));
+    entry_states.insert(entry, initial_entry.clone());
     let mut visits: BTreeMap<NodeIndex, u32> = BTreeMap::new();
     let mut worklist = VecDeque::new();
     let mut queued = BTreeSet::new();
@@ -1467,7 +1489,7 @@ fn solve_function_ai(
     let ordered_nodes: Vec<NodeIndex> = function.cfg.blocks_by_address.values().copied().collect();
     for _ in 0..NARROWING_ROUNDS {
         let mut incoming_joined: BTreeMap<NodeIndex, AbstractState> = BTreeMap::new();
-        incoming_joined.insert(entry, AbstractState::entry(image.arch));
+        incoming_joined.insert(entry, initial_entry.clone());
         for &node in &ordered_nodes {
             let Some(mut state) = entry_states.get(&node).cloned() else {
                 continue;
@@ -1562,32 +1584,112 @@ fn return_address_push_bytes(arch: ArchKind) -> u64 {
     }
 }
 
-#[allow(clippy::too_many_lines)]
-fn compute_unique_entry_sp_offsets(
-    program: &ProgramCfg,
-    summaries: &BTreeMap<FunctionId, FunctionAiSummary>,
-    decoded_by_fn: &BTreeMap<u64, Vec<DecodedInsn>>,
-    image: &Image,
-    explicit_root_addrs: &[u64],
-) -> BTreeMap<FunctionId, u64> {
-    let mut incoming_count: BTreeMap<FunctionId, usize> = BTreeMap::new();
+const MAX_INTERPROC_ROUNDS: usize = 4;
+const MAX_PROPAGATED_ARGS: usize = 6;
+
+struct DirectCallGraph {
+    call_edges: BTreeMap<FunctionId, Vec<(FunctionId, u64)>>,
+    incoming_sites: BTreeMap<FunctionId, Vec<(FunctionId, u64)>>,
+    external_or_root_ids: BTreeSet<FunctionId>,
+}
+
+fn collect_direct_call_graph(program: &ProgramCfg, explicit_root_addrs: &[u64]) -> DirectCallGraph {
+    let mut seen = BTreeSet::new();
     let mut call_edges: BTreeMap<FunctionId, Vec<(FunctionId, u64)>> = BTreeMap::new();
+    let mut incoming_sites: BTreeMap<FunctionId, Vec<(FunctionId, u64)>> = BTreeMap::new();
+    let mut indirect_targets: BTreeSet<FunctionId> = BTreeSet::new();
+    let mut address_taken: BTreeSet<u64> = program.pointer_roots.iter().copied().collect();
+
+    for func in &program.functions {
+        address_taken.extend(func.cfg.referenced_addresses.iter().copied());
+        for &node in func.cfg.blocks_by_address.values() {
+            for call in &func.cfg.graph[node].calls {
+                if call.direct && !call.unresolved {
+                    if let Some(callee) = call.target_function.as_ref()
+                        && seen.insert((func.id.clone(), callee.clone(), call.site))
+                    {
+                        call_edges
+                            .entry(func.id.clone())
+                            .or_default()
+                            .push((callee.clone(), call.site));
+                        incoming_sites
+                            .entry(callee.clone())
+                            .or_default()
+                            .push((func.id.clone(), call.site));
+                    }
+                } else {
+                    if let Some(callee) = call.target_function.as_ref() {
+                        indirect_targets.insert(callee.clone());
+                    }
+                    for cand in &call.candidates {
+                        address_taken.insert(cand.target);
+                        if let Some(target_fn) = cand.target_function.as_ref() {
+                            indirect_targets.insert(target_fn.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
     for edge in &program.calls {
-        if let Some(callee) = edge.callee.as_ref() {
-            *incoming_count.entry(callee.clone()).or_insert(0) += 1;
-            call_edges
-                .entry(edge.caller.clone())
-                .or_default()
-                .push((callee.clone(), edge.site.get()));
+        if edge.direct && !edge.unresolved {
+            if let Some(callee) = edge.callee.as_ref()
+                && seen.insert((edge.caller.clone(), callee.clone(), edge.site.get()))
+            {
+                call_edges
+                    .entry(edge.caller.clone())
+                    .or_default()
+                    .push((callee.clone(), edge.site.get()));
+                incoming_sites
+                    .entry(callee.clone())
+                    .or_default()
+                    .push((edge.caller.clone(), edge.site.get()));
+            }
+        } else {
+            if let Some(callee) = edge.callee.as_ref() {
+                indirect_targets.insert(callee.clone());
+            }
+            for cand in &edge.candidates {
+                indirect_targets.insert(cand.clone());
+            }
         }
     }
 
     let explicit_set: BTreeSet<u64> = explicit_root_addrs.iter().copied().collect();
+    let mut external_or_root_ids: BTreeSet<FunctionId> =
+        program.roots.iter().map(|r| r.function.clone()).collect();
+    external_or_root_ids.extend(indirect_targets);
+    for func in &program.functions {
+        if explicit_set.contains(&func.address)
+            || address_taken.contains(&func.address)
+            || !incoming_sites.contains_key(&func.id)
+        {
+            external_or_root_ids.insert(func.id.clone());
+        }
+    }
+
+    DirectCallGraph {
+        call_edges,
+        incoming_sites,
+        external_or_root_ids,
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn compute_unique_entry_sp_offsets(
+    program: &ProgramCfg,
+    call_graph: &DirectCallGraph,
+    summaries: &BTreeMap<FunctionId, FunctionAiSummary>,
+    decoded_by_fn: &BTreeMap<u64, Vec<DecodedInsn>>,
+    image: &Image,
+    stack_top: Option<u64>,
+    explicit_root_addrs: &[u64],
+) -> BTreeMap<FunctionId, u64> {
+    let explicit_set: BTreeSet<u64> = explicit_root_addrs.iter().copied().collect();
     let mut root_ids: BTreeSet<FunctionId> =
         program.roots.iter().map(|r| r.function.clone()).collect();
     for func in &program.functions {
-        if explicit_set.contains(&func.address)
-            || incoming_count.get(&func.id).copied().unwrap_or(0) == 0
+        if explicit_set.contains(&func.address) || !call_graph.incoming_sites.contains_key(&func.id)
         {
             root_ids.insert(func.id.clone());
         }
@@ -1611,16 +1713,7 @@ fn compute_unique_entry_sp_offsets(
             };
             for insn in &func.cfg.graph[node].instructions {
                 if insn.is_call {
-                    let delta = state
-                        .reg(image.arch, sp_reg)
-                        .stack_const()
-                        .and_then(|off| {
-                            if off <= 0 {
-                                u64::try_from(-off).ok()
-                            } else {
-                                None
-                            }
-                        })
+                    let delta = sp_depth_bytes(state.reg(image.arch, sp_reg), stack_top)
                         .map(|d| d.saturating_add(return_address_push_bytes(image.arch)));
                     call_sp_delta.insert((func.id.clone(), insn.address), delta);
                 }
@@ -1646,7 +1739,7 @@ fn compute_unique_entry_sp_offsets(
             break;
         }
         let caller_depth = depths.get(&caller).copied();
-        let Some(callees) = call_edges.get(&caller) else {
+        let Some(callees) = call_graph.call_edges.get(&caller) else {
             continue;
         };
         for (callee, site) in callees {
@@ -1687,6 +1780,157 @@ fn compute_unique_entry_sp_offsets(
             EntrySpDepth::Ambiguous => None,
         })
         .collect()
+}
+
+fn collect_pre_call_arg_states(
+    program: &ProgramCfg,
+    summaries: &BTreeMap<FunctionId, FunctionAiSummary>,
+    entry_depths: &BTreeMap<FunctionId, u64>,
+    stack_top: Option<u64>,
+    decoded_by_fn: &BTreeMap<u64, Vec<DecodedInsn>>,
+    image: &Image,
+) -> BTreeMap<(FunctionId, u64), Vec<(RegId, AbstractValue)>> {
+    let ptr_mask = mask_for_bits(arch_bits(image.arch));
+    let arg_regs: Vec<RegId> = (0..MAX_PROPAGATED_ARGS)
+        .filter_map(|idx| argument_register(image.arch, idx))
+        .collect();
+    let per_fn = crate::parallel::map_slice(&program.functions, |func| {
+        let mut local = Vec::new();
+        let Some(summary) = summaries.get(&func.id) else {
+            return local;
+        };
+        let Some(decoded) = decoded_by_fn.get(&func.address) else {
+            return local;
+        };
+        let decoded_map: BTreeMap<u64, &DecodedInsn> =
+            decoded.iter().map(|insn| (insn.address, insn)).collect();
+        let caller_sp = stack_top.and_then(|top| {
+            entry_depths
+                .get(&func.id)
+                .and_then(|offset| top.checked_sub(*offset))
+        });
+
+        for &node in func.cfg.blocks_by_address.values() {
+            let Some(mut state) = summary.entry_states.get(&node).cloned() else {
+                continue;
+            };
+            for insn in &func.cfg.graph[node].instructions {
+                if insn.is_call {
+                    let mut args = Vec::with_capacity(arg_regs.len());
+                    for &reg in &arg_regs {
+                        let val = match state.reg(image.arch, reg) {
+                            AbstractValue::StackRelative(SignedStridedInterval::Const(off)) => {
+                                if let Some(sp) = caller_sp {
+                                    let addr = sp.wrapping_add_signed(off) & ptr_mask;
+                                    if addr != 0 {
+                                        AbstractValue::Absolute(StridedInterval::Const(addr))
+                                    } else {
+                                        AbstractValue::Top
+                                    }
+                                } else {
+                                    AbstractValue::Top
+                                }
+                            }
+                            AbstractValue::Absolute(si) => AbstractValue::Absolute(si),
+                            _ => AbstractValue::Top,
+                        };
+                        args.push((reg, val));
+                    }
+                    local.push(((func.id.clone(), insn.address), args));
+                }
+                if let Some(dec) = decoded_map.get(&insn.address) {
+                    transfer_instruction(image.arch, image, dec, &mut state);
+                }
+            }
+        }
+        local
+    });
+    per_fn.into_iter().flatten().collect()
+}
+
+fn propagate_interprocedural_summaries(
+    program: &ProgramCfg,
+    call_graph: &DirectCallGraph,
+    entry_depths: &BTreeMap<FunctionId, u64>,
+    stack_top: Option<u64>,
+    decoded_by_fn: &BTreeMap<u64, Vec<DecodedInsn>>,
+    image: &Image,
+    summaries: &mut BTreeMap<FunctionId, FunctionAiSummary>,
+) {
+    let mut applied_entries: BTreeMap<FunctionId, AbstractState> = BTreeMap::new();
+    for _ in 0..MAX_INTERPROC_ROUNDS {
+        let pre_call_args = collect_pre_call_arg_states(
+            program,
+            summaries,
+            entry_depths,
+            stack_top,
+            decoded_by_fn,
+            image,
+        );
+        let mut to_recompute: Vec<(usize, AbstractState)> = Vec::new();
+        for (idx, func) in program.functions.iter().enumerate() {
+            if func.cfg.blocks_by_address.is_empty()
+                || call_graph.external_or_root_ids.contains(&func.id)
+            {
+                continue;
+            }
+            let Some(sites) = call_graph.incoming_sites.get(&func.id) else {
+                continue;
+            };
+            if sites.is_empty() {
+                continue;
+            }
+            let mut joined_args: BTreeMap<u16, AbstractValue> = BTreeMap::new();
+            let mut valid_all_sites = true;
+            for (site_idx, site_key) in sites.iter().enumerate() {
+                let Some(args) = pre_call_args.get(site_key) else {
+                    valid_all_sites = false;
+                    break;
+                };
+                for &(reg, val) in args {
+                    let norm = normalize_register(image.arch, reg).0;
+                    if site_idx == 0 {
+                        joined_args.insert(norm, val);
+                    } else {
+                        let cur = joined_args
+                            .get(&norm)
+                            .copied()
+                            .unwrap_or(AbstractValue::Top);
+                        joined_args.insert(norm, cur.join(val));
+                    }
+                }
+            }
+            if !valid_all_sites {
+                continue;
+            }
+            let mut next_entry = AbstractState::entry(image.arch);
+            let mut any_non_top = false;
+            for (raw_reg, val) in joined_args {
+                if val != AbstractValue::Top {
+                    next_entry.set_reg(image.arch, RegId(raw_reg), val);
+                    any_non_top = true;
+                }
+            }
+            if !any_non_top {
+                continue;
+            }
+            if applied_entries.get(&func.id) != Some(&next_entry) {
+                applied_entries.insert(func.id.clone(), next_entry.clone());
+                to_recompute.push((idx, next_entry));
+            }
+        }
+        if to_recompute.is_empty() {
+            break;
+        }
+        let recomputed = crate::parallel::map_slice(&to_recompute, |(idx, entry_state)| {
+            let func = &program.functions[*idx];
+            solve_function_ai_with_entry(func, decoded_by_fn, image, entry_state)
+                .map(|summary| (func.id.clone(), summary))
+        });
+        for (id, summary) in recomputed.into_iter().flatten() {
+            summaries.insert(id, summary);
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1785,16 +2029,17 @@ pub(crate) fn collect_function_stack_profiles(
     profiles
 }
 
-/// Runs binary value/stack-frame abstract interpretation over `program` and
-/// resolves previously unresolved stack-slot and register-computed memory
-/// accesses before `dcache` and `data_memory` execute.
+/// Runs interprocedural binary value/stack-frame abstract interpretation over
+/// `program`, resolves stack-slot and pointer/argument-derived memory accesses
+/// before `dcache` and `data_memory`, and returns the converged summaries for
+/// downstream dead-branch pruning.
 pub(crate) fn analyze_and_resolve_memory(
     program: &mut ProgramCfg,
     image: &Image,
     decoded_by_fn: &BTreeMap<u64, Vec<DecodedInsn>>,
     board: Option<&BoardProfile>,
     explicit_root_addrs: &[u64],
-) {
+) -> ProgramAiSummaries {
     let solved = crate::parallel::map_slice(&program.functions, |func| {
         solve_function_ai(func, decoded_by_fn, image).map(|summary| (func.id.clone(), summary))
     });
@@ -1804,12 +2049,24 @@ pub(crate) fn analyze_and_resolve_memory(
     }
 
     let stack_top = discover_stack_top(image, board);
+    let call_graph = collect_direct_call_graph(program, explicit_root_addrs);
     let entry_depths = compute_unique_entry_sp_offsets(
         program,
+        &call_graph,
         &summaries,
         decoded_by_fn,
         image,
+        stack_top,
         explicit_root_addrs,
+    );
+    propagate_interprocedural_summaries(
+        program,
+        &call_graph,
+        &entry_depths,
+        stack_top,
+        decoded_by_fn,
+        image,
+        &mut summaries,
     );
     let ram_regions: Vec<_> = board
         .map(|profile| {
@@ -1823,65 +2080,99 @@ pub(crate) fn analyze_and_resolve_memory(
     let ptr_mask = mask_for_bits(arch_bits(image.arch));
 
     for func in &mut program.functions {
-        let Some(summary) = summaries.get(&func.id) else {
-            continue;
-        };
-        let Some(decoded) = decoded_by_fn.get(&func.address) else {
-            continue;
-        };
-        let decoded_map: BTreeMap<u64, &DecodedInsn> =
-            decoded.iter().map(|insn| (insn.address, insn)).collect();
-        let entry_sp = stack_top.and_then(|top| {
-            entry_depths
-                .get(&func.id)
-                .and_then(|offset| top.checked_sub(*offset))
-        });
+        resolve_function_memory_accesses(
+            func,
+            &summaries,
+            &entry_depths,
+            stack_top,
+            decoded_by_fn,
+            image,
+            &ram_regions,
+            ptr_mask,
+        );
+    }
+    ProgramAiSummaries { summaries }
+}
 
-        let nodes: Vec<NodeIndex> = func.cfg.blocks_by_address.values().copied().collect();
-        for node in nodes {
-            let Some(mut state) = summary.entry_states.get(&node).cloned() else {
-                continue;
-            };
-            for insn in &mut func.cfg.graph[node].instructions {
-                for access in &mut insn.memory_accesses {
-                    if access.address.is_some() || access.index.is_some() {
-                        continue;
-                    }
-                    let Some(base_name) = access.base.as_deref() else {
-                        continue;
-                    };
-                    let Some(dec) = decoded_map.get(&insn.address) else {
-                        continue;
-                    };
-                    let base_reg = find_decoded_base_reg(image.arch, dec, access, base_name);
-                    let Some(base_reg) = base_reg else {
-                        continue;
-                    };
-                    match state.reg(image.arch, base_reg) {
-                        AbstractValue::StackRelative(SignedStridedInterval::Const(off)) => {
-                            if let Some(sp) = entry_sp {
-                                let resolved =
-                                    sp.wrapping_add_signed(off).wrapping_add_signed(access.disp)
-                                        & ptr_mask;
-                                let in_ram = ram_regions.is_empty()
-                                    || ram_regions.iter().any(|r| r.contains(resolved));
-                                if in_ram && resolved != 0 {
-                                    access.address = Some(Addr::new(resolved));
-                                    access.resolution = CfgMemoryResolution::Stack;
-                                }
+#[allow(clippy::too_many_arguments)]
+fn resolve_function_memory_accesses(
+    func: &mut crate::cfg::CfgFunction,
+    summaries: &BTreeMap<FunctionId, FunctionAiSummary>,
+    entry_depths: &BTreeMap<FunctionId, u64>,
+    stack_top: Option<u64>,
+    decoded_by_fn: &BTreeMap<u64, Vec<DecodedInsn>>,
+    image: &Image,
+    ram_regions: &[&crate::board_profile::MemoryRegion],
+    ptr_mask: u64,
+) {
+    let Some(summary) = summaries.get(&func.id) else {
+        return;
+    };
+    let Some(decoded) = decoded_by_fn.get(&func.address) else {
+        return;
+    };
+    let decoded_map: BTreeMap<u64, &DecodedInsn> =
+        decoded.iter().map(|insn| (insn.address, insn)).collect();
+    let entry_sp = stack_top.and_then(|top| {
+        entry_depths
+            .get(&func.id)
+            .and_then(|offset| top.checked_sub(*offset))
+    });
+
+    let nodes: Vec<NodeIndex> = func.cfg.blocks_by_address.values().copied().collect();
+    for node in nodes {
+        let Some(mut state) = summary.entry_states.get(&node).cloned() else {
+            continue;
+        };
+        for insn in &mut func.cfg.graph[node].instructions {
+            for access in &mut insn.memory_accesses {
+                if access.address.is_some() || access.index.is_some() {
+                    continue;
+                }
+                let Some(base_name) = access.base.as_deref() else {
+                    continue;
+                };
+                let Some(dec) = decoded_map.get(&insn.address) else {
+                    continue;
+                };
+                let Some(base_reg) = find_decoded_base_reg(image.arch, dec, access, base_name)
+                else {
+                    continue;
+                };
+                match state.reg(image.arch, base_reg) {
+                    AbstractValue::StackRelative(SignedStridedInterval::Const(off)) => {
+                        if let Some(sp) = entry_sp {
+                            let resolved =
+                                sp.wrapping_add_signed(off).wrapping_add_signed(access.disp)
+                                    & ptr_mask;
+                            let in_ram = ram_regions.is_empty()
+                                || ram_regions.iter().any(|r| r.contains(resolved));
+                            if in_ram && resolved != 0 {
+                                access.address = Some(Addr::new(resolved));
+                                access.resolution = CfgMemoryResolution::Stack;
                             }
                         }
-                        AbstractValue::Absolute(StridedInterval::Const(base_val)) => {
-                            let resolved = base_val.wrapping_add_signed(access.disp) & ptr_mask;
-                            access.address = Some(Addr::new(resolved));
-                            access.resolution = CfgMemoryResolution::Register;
-                        }
-                        _ => {}
                     }
+                    AbstractValue::Absolute(StridedInterval::Const(base_val)) => {
+                        let resolved = base_val.wrapping_add_signed(access.disp) & ptr_mask;
+                        if resolved != 0 {
+                            let near_stack = stack_top.is_some_and(|top| {
+                                top.checked_sub(resolved)
+                                    .is_some_and(|delta| delta <= 1024 * 1024)
+                            });
+                            access.address = Some(Addr::new(resolved));
+                            access.resolution = if near_stack {
+                                CfgMemoryResolution::Stack
+                            } else {
+                                CfgMemoryResolution::Register
+                            };
+                        }
+                    }
+                    _ => {}
                 }
-                if let Some(dec) = decoded_map.get(&insn.address) {
-                    transfer_instruction(image.arch, image, dec, &mut state);
-                }
+            }
+            if let Some(dec) = decoded_map.get(&insn.address) {
+                transfer_instruction(image.arch, image, dec, &mut state);
             }
         }
     }
@@ -2152,13 +2443,22 @@ pub(crate) fn infer_dead_branches(
     program: &ProgramCfg,
     image: &Image,
     decoded_by_fn: &BTreeMap<u64, Vec<DecodedInsn>>,
+    precomputed: Option<&ProgramAiSummaries>,
 ) -> Vec<InferredBranchFact> {
     let bits = arch_bits(image.arch);
     let per_fn = crate::parallel::map_slice(&program.functions, |func| {
         let mut local = Vec::new();
-        let Some(summary) = solve_function_ai(func, decoded_by_fn, image) else {
-            return local;
-        };
+        let owned_summary;
+        let summary =
+            if let Some(cached) = precomputed.and_then(|cache| cache.summaries.get(&func.id)) {
+                cached
+            } else {
+                let Some(solved) = solve_function_ai(func, decoded_by_fn, image) else {
+                    return local;
+                };
+                owned_summary = solved;
+                &owned_summary
+            };
         let Some(decoded) = decoded_by_fn.get(&func.address) else {
             return local;
         };
