@@ -44,24 +44,24 @@ pub(crate) fn infer_program(
     decoded_by_function: &BTreeMap<u64, Vec<DecodedInsn>>,
     arch: ArchKind,
 ) -> Vec<InferredLoopBound> {
-    let mut bounds = Vec::new();
-    for function in &program.functions {
+    let per_fn = crate::parallel::map_slice(&program.functions, |function| {
+        let mut local = Vec::new();
         let Some(decoded) = decoded_by_function.get(&function.address) else {
-            continue;
+            return local;
         };
         let instructions: BTreeMap<u64, &DecodedInsn> =
             decoded.iter().map(|insn| (insn.address, insn)).collect();
         let analysis = cfg_graph::analyze(&function.cfg);
         if analysis.blocked_by_unresolved || analysis.loops.is_empty() {
-            continue;
+            return local;
         }
         let context = LoopAnalysis::new(&function.cfg, &analysis, &instructions, arch);
         if !context.all_instructions_decoded() {
-            continue;
+            return local;
         }
         for loop_ in &analysis.loops {
             if let Some((header, bound, min_bound, detail)) = context.infer_loop(loop_) {
-                bounds.push(InferredLoopBound {
+                local.push(InferredLoopBound {
                     function: function.id.clone(),
                     header,
                     bound,
@@ -70,8 +70,9 @@ pub(crate) fn infer_program(
                 });
             }
         }
-    }
-    bounds
+        local
+    });
+    per_fn.into_iter().flatten().collect()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

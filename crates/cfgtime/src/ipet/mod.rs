@@ -213,12 +213,48 @@ fn analyze_program_impl(
     let mut versions: BTreeMap<(FunctionId, CallContext), CfgFunctionWcet> = BTreeMap::new();
     let mut recursive_summaries: BTreeMap<FunctionId, CfgFunctionWcet> = BTreeMap::new();
 
+    let flush_wave = |wave: &mut Vec<usize>,
+                      wave_nodes: &mut BTreeSet<NodeIndex>,
+                      summaries: &mut Vec<Option<CfgFunctionWcet>>| {
+        if wave.is_empty() {
+            return;
+        }
+        let solved = crate::parallel::map_slice(wave, |&index| {
+            let function = &program.functions[index];
+            let summary = analyze_function(
+                program,
+                function,
+                |target, _site| {
+                    index_by_id
+                        .get(target)
+                        .and_then(|idx| summaries.get(*idx))
+                        .and_then(Option::as_ref)
+                },
+                facts,
+                FactScope::Insensitive,
+                frequency_hz,
+                branch_prediction,
+                None,
+            );
+            (index, summary)
+        });
+        for (index, summary) in solved {
+            summaries[index] = Some(summary);
+        }
+        wave.clear();
+        wave_nodes.clear();
+    };
+
+    let mut ready_wave: Vec<usize> = Vec::new();
+    let mut wave_nodes: BTreeSet<NodeIndex> = BTreeSet::new();
+
     for component in &components {
         let recursive = component.len() > 1
             || component
                 .first()
                 .is_some_and(|node| call_graph.find_edge(*node, *node).is_some());
         if recursive {
+            flush_wave(&mut ready_wave, &mut wave_nodes, &mut summaries);
             for node in component {
                 let index = call_graph[*node];
                 let summary = unbounded_summary("recursive-call-cycle", 0, 0);
@@ -234,6 +270,7 @@ fn analyze_program_impl(
         let index = call_graph[node];
         let function = &program.functions[index];
         if use_contexts {
+            flush_wave(&mut ready_wave, &mut wave_nodes, &mut summaries);
             let empty = BTreeSet::from([CallContext::new()]);
             let contexts = context_plan
                 .as_ref()
@@ -266,7 +303,8 @@ fn analyze_program_impl(
             if let Some(summary) = aggregate_context_summaries(&context_summaries) {
                 aggregates.insert(function.id.clone(), summary);
             }
-        } else {
+        } else if interproc.is_some() {
+            flush_wave(&mut ready_wave, &mut wave_nodes, &mut summaries);
             summaries[index] = Some(analyze_function(
                 program,
                 function,
@@ -282,8 +320,18 @@ fn analyze_program_impl(
                 branch_prediction,
                 interproc,
             ));
+        } else {
+            let depends_on_wave = call_graph
+                .neighbors_directed(node, petgraph::Direction::Outgoing)
+                .any(|callee| wave_nodes.contains(&callee));
+            if depends_on_wave {
+                flush_wave(&mut ready_wave, &mut wave_nodes, &mut summaries);
+            }
+            ready_wave.push(index);
+            wave_nodes.insert(node);
         }
     }
+    flush_wave(&mut ready_wave, &mut wave_nodes, &mut summaries);
 
     if use_contexts {
         for (index, function) in program.functions.iter().enumerate() {

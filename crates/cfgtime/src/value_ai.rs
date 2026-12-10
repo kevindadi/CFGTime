@@ -1295,16 +1295,12 @@ pub(crate) fn collect_function_stack_profiles(
     let stack_top = discover_stack_top(image, None);
     let mut profiles = BTreeMap::new();
 
-    for func in &program.functions {
+    let computed = crate::parallel::map_slice(&program.functions, |func| {
         if func.cfg.blocks_by_address.is_empty() {
-            continue;
+            return None;
         }
-        let Some(summary) = solve_function_ai(func, decoded_by_fn, image) else {
-            continue;
-        };
-        let Some(decoded) = decoded_by_fn.get(&func.address) else {
-            continue;
-        };
+        let summary = solve_function_ai(func, decoded_by_fn, image)?;
+        let decoded = decoded_by_fn.get(&func.address)?;
         let decoded_map: BTreeMap<u64, &DecodedInsn> =
             decoded.iter().map(|insn| (insn.address, insn)).collect();
 
@@ -1350,7 +1346,10 @@ pub(crate) fn collect_function_stack_profiles(
                 }
             }
         }
-        profiles.insert(func.id.clone(), profile);
+        Some((func.id.clone(), profile))
+    });
+    for (id, profile) in computed.into_iter().flatten() {
+        profiles.insert(id, profile);
     }
 
     profiles
@@ -1366,11 +1365,12 @@ pub(crate) fn analyze_and_resolve_memory(
     board: Option<&BoardProfile>,
     explicit_root_addrs: &[u64],
 ) {
+    let solved = crate::parallel::map_slice(&program.functions, |func| {
+        solve_function_ai(func, decoded_by_fn, image).map(|summary| (func.id.clone(), summary))
+    });
     let mut summaries = BTreeMap::new();
-    for func in &program.functions {
-        if let Some(summary) = solve_function_ai(func, decoded_by_fn, image) {
-            summaries.insert(func.id.clone(), summary);
-        }
+    for (id, summary) in solved.into_iter().flatten() {
+        summaries.insert(id, summary);
     }
 
     let stack_top = discover_stack_top(image, board);
@@ -1691,15 +1691,14 @@ pub(crate) fn infer_dead_branches(
     image: &Image,
     decoded_by_fn: &BTreeMap<u64, Vec<DecodedInsn>>,
 ) -> Vec<InferredBranchFact> {
-    let mut out = Vec::new();
     let bits = arch_bits(image.arch);
-
-    for func in &program.functions {
+    let per_fn = crate::parallel::map_slice(&program.functions, |func| {
+        let mut local = Vec::new();
         let Some(summary) = solve_function_ai(func, decoded_by_fn, image) else {
-            continue;
+            return local;
         };
         let Some(decoded) = decoded_by_fn.get(&func.address) else {
-            continue;
+            return local;
         };
         let decoded_map: BTreeMap<u64, &DecodedInsn> =
             decoded.iter().map(|insn| (insn.address, insn)).collect();
@@ -1810,7 +1809,7 @@ pub(crate) fn infer_dead_branches(
             } else {
                 BranchOutcome::Taken
             };
-            out.push(InferredBranchFact {
+            local.push(InferredBranchFact {
                 function: func.id.clone(),
                 block: block.id.clone(),
                 site: dec_branch.address,
@@ -1823,9 +1822,10 @@ pub(crate) fn infer_dead_branches(
                 ),
             });
         }
-    }
+        local
+    });
 
-    out
+    per_fn.into_iter().flatten().collect()
 }
 
 #[cfg(test)]

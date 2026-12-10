@@ -122,16 +122,19 @@ pub(crate) fn analyze_program(
             ]
         },
     };
-    let mut persistent_lines = BTreeSet::new();
-    for function in &mut program.functions {
+    let results = crate::parallel::map_slice_mut(&mut program.functions, |function| {
         if function.cfg.blocks_by_address.is_empty() {
-            continue;
+            return None;
         }
         let result = if let Some(summaries) = callee_summaries.as_ref() {
             analyze_function_abstract_mode(&mut function.cfg, &model, summaries)
         } else {
             analyze_function(&mut function.cfg, &model)
         };
+        Some((function.id.clone(), result))
+    });
+    let mut persistent_lines = BTreeSet::new();
+    for (function_id, result) in results.into_iter().flatten() {
         if result.fallback {
             info.functions_fallback = info.functions_fallback.saturating_add(1);
             info.blocks_fallback = info.blocks_fallback.saturating_add(result.blocks);
@@ -151,7 +154,7 @@ pub(crate) fn analyze_program(
             persistent_lines.extend(region.lines.iter().copied());
             info.persistence
                 .regions
-                .push(cache_persistence::region_info(&function.id, region));
+                .push(cache_persistence::region_info(&function_id, region));
         }
     }
     info.persistence.persistent_lines = u32::try_from(persistent_lines.len()).unwrap_or(u32::MAX);

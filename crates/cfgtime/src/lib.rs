@@ -26,6 +26,7 @@ pub mod lock_slices;
 mod loop_bounds;
 mod multicore;
 pub mod origin;
+mod parallel;
 pub mod passes;
 mod pipeline_ai;
 pub mod ptpn_bridge;

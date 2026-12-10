@@ -166,17 +166,20 @@ pub(crate) fn analyze_program(
         cache_ai::build_dcache_callee_summaries(program, model.geometry(), model.write_allocate)
     });
     let mut info = build_program_dcache_info(profile, memory_regions, abstract_mode);
-    let mut persistent_lines = BTreeSet::new();
-    for function in &mut program.functions {
+    let results = crate::parallel::map_slice_mut(&mut program.functions, |function| {
         if function.cfg.blocks_by_address.is_empty() {
-            continue;
+            return None;
         }
         let result = if let Some(summaries) = callee_summaries.as_ref() {
             analyze_function_abstract_mode(&mut function.cfg, &model, summaries)
         } else {
             analyze_function(&mut function.cfg, &model)
         };
-        accumulate_program_result(&mut info, &function.id, &result, &mut persistent_lines);
+        Some((function.id.clone(), result))
+    });
+    let mut persistent_lines = BTreeSet::new();
+    for (function_id, result) in results.into_iter().flatten() {
+        accumulate_program_result(&mut info, &function_id, &result, &mut persistent_lines);
     }
     info.persistence.persistent_lines = u32::try_from(persistent_lines.len()).unwrap_or(u32::MAX);
     info
