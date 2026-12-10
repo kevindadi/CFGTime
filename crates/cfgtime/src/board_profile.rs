@@ -721,6 +721,14 @@ enum CacheReplacement {
     Lru,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum CacheAnalysisMode {
+    #[default]
+    Concrete,
+    Abstract,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct InstructionCacheProfile {
@@ -734,6 +742,8 @@ pub(crate) struct InstructionCacheProfile {
     invalidate_on_call: bool,
     #[serde(default = "default_max_cache_states")]
     max_states: usize,
+    #[serde(default)]
+    analysis: CacheAnalysisMode,
 }
 
 impl InstructionCacheProfile {
@@ -770,6 +780,10 @@ impl InstructionCacheProfile {
     pub(crate) fn sets(&self) -> u64 {
         self.size / (u64::from(self.line_bytes) * u64::from(self.ways))
     }
+
+    pub(crate) fn analysis_mode(&self) -> CacheAnalysisMode {
+        self.analysis
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -787,6 +801,8 @@ pub(crate) struct DataCacheProfile {
     invalidate_on_call: bool,
     #[serde(default = "default_max_cache_states")]
     max_states: usize,
+    #[serde(default)]
+    analysis: CacheAnalysisMode,
 }
 
 impl DataCacheProfile {
@@ -826,6 +842,10 @@ impl DataCacheProfile {
 
     pub(crate) fn sets(&self) -> u64 {
         self.size / (u64::from(self.line_bytes) * u64::from(self.ways))
+    }
+
+    pub(crate) fn analysis_mode(&self) -> CacheAnalysisMode {
+        self.analysis
     }
 }
 

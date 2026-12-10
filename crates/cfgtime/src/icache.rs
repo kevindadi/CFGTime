@@ -17,7 +17,8 @@ use petgraph::visit::EdgeRef;
 
 use cfgtime_schema::{Addr, CostRange};
 
-use crate::board_profile::InstructionCacheProfile;
+use crate::board_profile::{CacheAnalysisMode, InstructionCacheProfile};
+use crate::cache_ai::{self, CalleeEvictionSummary};
 use crate::cache_persistence;
 use crate::cfg::{
     CfgBlockCache, CfgBlockCacheLine, CfgCacheInfo, CfgCachePersistenceInfo, CfgEdgeKind,
@@ -76,8 +77,15 @@ pub(crate) fn analyze_program(
     profile: &InstructionCacheProfile,
 ) -> CfgCacheInfo {
     let model = CacheModel::from_profile(profile);
+    let abstract_mode = profile.analysis_mode() == CacheAnalysisMode::Abstract;
+    let callee_summaries =
+        abstract_mode.then(|| cache_ai::build_icache_callee_summaries(program, model.geometry()));
     let mut info = CfgCacheInfo {
-        model: format!("instruction-{}", profile.replacement_name()),
+        model: if abstract_mode {
+            format!("instruction-{}-abstract", profile.replacement_name())
+        } else {
+            format!("instruction-{}", profile.replacement_name())
+        },
         size: profile.size(),
         line_bytes: profile.line_bytes(),
         ways: profile.ways(),
@@ -91,23 +99,39 @@ pub(crate) fn analyze_program(
         blocks_analyzed: 0,
         blocks_fallback: 0,
         persistence: CfgCachePersistenceInfo::new(
-            "instruction-line-split-lru",
+            if abstract_mode {
+                "instruction-abstract-persistence"
+            } else {
+                "instruction-line-split-lru"
+            },
             cache_persistence::caveats(false),
         ),
-        caveats: vec![
-            "Instruction-cache analysis assumes a cold cache at each function entry.".to_owned(),
-            "Prefetch, data caches, bus contention and inter-function cache state are not modeled."
-                .to_owned(),
-            "Miss penalties are added to the base block cost; configured fetch wait states are not replaced."
-                .to_owned(),
-        ],
+        caveats: if abstract_mode {
+            vec![
+                "Instruction-cache analysis uses Ferdinand-Wilhelm Must/May/Persistence abstract interpretation starting from a cold entry cache.".to_owned(),
+                "Call-return edges apply per-function callee eviction summaries so untouched cache sets remain resident.".to_owned(),
+                "Miss penalties are added to the base block cost; configured fetch wait states are not replaced.".to_owned(),
+            ]
+        } else {
+            vec![
+                "Instruction-cache analysis assumes a cold cache at each function entry.".to_owned(),
+                "Prefetch, data caches, bus contention and inter-function cache state are not modeled."
+                    .to_owned(),
+                "Miss penalties are added to the base block cost; configured fetch wait states are not replaced."
+                    .to_owned(),
+            ]
+        },
     };
     let mut persistent_lines = BTreeSet::new();
     for function in &mut program.functions {
         if function.cfg.blocks_by_address.is_empty() {
             continue;
         }
-        let result = analyze_function(&mut function.cfg, &model);
+        let result = if let Some(summaries) = callee_summaries.as_ref() {
+            analyze_function_abstract_mode(&mut function.cfg, &model, summaries)
+        } else {
+            analyze_function(&mut function.cfg, &model)
+        };
         if result.fallback {
             info.functions_fallback = info.functions_fallback.saturating_add(1);
             info.blocks_fallback = info.blocks_fallback.saturating_add(result.blocks);
@@ -132,6 +156,98 @@ pub(crate) fn analyze_program(
     }
     info.persistence.persistent_lines = u32::try_from(persistent_lines.len()).unwrap_or(u32::MAX);
     info
+}
+
+fn analyze_function_abstract_mode(
+    cfg: &mut FunctionCfg,
+    model: &CacheModel,
+    callee_summaries: &BTreeMap<cfgtime_schema::FunctionId, CalleeEvictionSummary>,
+) -> FunctionResult {
+    let Some(_entry) = cfg.entry else {
+        return FunctionResult {
+            fallback: false,
+            blocks: 0,
+            persistence: cache_persistence::PersistenceAnalysis::default(),
+        };
+    };
+    let nodes: Vec<NodeIndex> = cfg.blocks_by_address.values().copied().collect();
+    let geometry = model.geometry();
+    let accesses: BTreeMap<NodeIndex, Vec<CacheAccess>> = nodes
+        .iter()
+        .map(|node| (*node, instruction_accesses(&cfg.graph[*node], geometry)))
+        .collect();
+    let (block_results, persistence) = cache_ai::analyze_function_abstract(
+        cfg,
+        &accesses,
+        geometry,
+        true,
+        model.invalidate_on_call,
+        callee_summaries,
+    );
+    let mut block_count = 0_u32;
+    for node in nodes {
+        let Some(abs_res) = block_results.get(&node) else {
+            continue;
+        };
+        let Some(block_accesses) = accesses.get(&node) else {
+            continue;
+        };
+        let mut access_counts: BTreeMap<u64, u32> = BTreeMap::new();
+        for access in block_accesses {
+            *access_counts.entry(access.line).or_insert(0) += 1;
+        }
+        let lines = access_counts
+            .iter()
+            .map(|(line, line_accesses)| {
+                let (hits_min, hits_max) =
+                    abs_res.hits_by_line.get(line).copied().unwrap_or((0, 0));
+                let (first_address, size, instructions) = line_block_span(
+                    &cfg.graph[node],
+                    model.line_address(*line),
+                    model.line_bytes,
+                );
+                CfgBlockCacheLine {
+                    line: Addr::new(model.line_address(*line)),
+                    first_address,
+                    size,
+                    instructions,
+                    accesses: *line_accesses,
+                    classification: if hits_min == *line_accesses {
+                        crate::cfg::CfgCacheLineClass::AlwaysHit
+                    } else if hits_max == 0 {
+                        crate::cfg::CfgCacheLineClass::AlwaysMiss
+                    } else {
+                        crate::cfg::CfgCacheLineClass::MayHit
+                    },
+                    hits_min,
+                    hits_max,
+                    misses_min: line_accesses.saturating_sub(hits_max),
+                    misses_max: line_accesses.saturating_sub(hits_min),
+                }
+            })
+            .collect();
+        let block = &mut cfg.graph[node];
+        block.cache = Some(CfgBlockCache {
+            fetches: u32::try_from(block_accesses.len()).unwrap_or(u32::MAX),
+            misses_min: abs_res.misses_min,
+            misses_max: abs_res.misses_max,
+            entry_states: 1,
+            fallback: false,
+            lines,
+        });
+        add_penalty(
+            &mut block.cycles,
+            abs_res.misses_min,
+            abs_res.misses_max,
+            model.miss_penalty,
+        );
+        block_count = block_count.saturating_add(1);
+    }
+    FunctionResult {
+        fallback: false,
+        blocks: block_count,
+        persistence,
+    }
 }
 
 struct FunctionResult {

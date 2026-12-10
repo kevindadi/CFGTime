@@ -18,9 +18,12 @@ use petgraph::Direction;
 use petgraph::stable_graph::NodeIndex;
 use petgraph::visit::EdgeRef;
 
-use cfgtime_schema::{Addr, CostRange};
+use cfgtime_schema::{Addr, CostRange, FunctionId};
 
-use crate::board_profile::{DataCacheProfile, MemoryRegion, is_address_cacheable};
+use crate::board_profile::{
+    CacheAnalysisMode, DataCacheProfile, MemoryRegion, is_address_cacheable,
+};
+use crate::cache_ai::{self, CalleeEvictionSummary};
 use crate::cache_persistence;
 use crate::cache_state::{
     CacheAccess, CacheAccessKind, CacheGeometry, CacheSimulation, CacheState, simulate,
@@ -158,6 +161,32 @@ pub(crate) fn analyze_program(
 ) -> CfgDataCacheInfo {
     annotate_region_cacheability(program, memory_regions);
     let model = CacheModel::from_profile(profile);
+    let abstract_mode = profile.analysis_mode() == CacheAnalysisMode::Abstract;
+    let callee_summaries = abstract_mode.then(|| {
+        cache_ai::build_dcache_callee_summaries(program, model.geometry(), model.write_allocate)
+    });
+    let mut info = build_program_dcache_info(profile, memory_regions, abstract_mode);
+    let mut persistent_lines = BTreeSet::new();
+    for function in &mut program.functions {
+        if function.cfg.blocks_by_address.is_empty() {
+            continue;
+        }
+        let result = if let Some(summaries) = callee_summaries.as_ref() {
+            analyze_function_abstract_mode(&mut function.cfg, &model, summaries)
+        } else {
+            analyze_function(&mut function.cfg, &model)
+        };
+        accumulate_program_result(&mut info, &function.id, &result, &mut persistent_lines);
+    }
+    info.persistence.persistent_lines = u32::try_from(persistent_lines.len()).unwrap_or(u32::MAX);
+    info
+}
+
+fn build_program_dcache_info(
+    profile: &DataCacheProfile,
+    memory_regions: &[MemoryRegion],
+    abstract_mode: bool,
+) -> CfgDataCacheInfo {
     let region_caveat = if memory_regions.is_empty() {
         "All resolved addresses are treated as cacheable; no board memory regions were configured."
             .to_owned()
@@ -165,8 +194,39 @@ pub(crate) fn analyze_program(
         "Non-cacheable and MMIO memory regions bypass the data cache without miss penalties or line evictions; unmapped resolved addresses default to cacheable."
             .to_owned()
     };
-    let mut info = CfgDataCacheInfo {
-        model: format!("data-{}", profile.replacement_name()),
+    let mut caveats = vec![
+        if abstract_mode {
+            "Data-cache analysis uses Ferdinand-Wilhelm Must/May/Persistence abstract interpretation starting from a cold cache at each function entry."
+                .to_owned()
+        } else {
+            "Data-cache analysis assumes a cold cache at each function entry.".to_owned()
+        },
+        "Only statically resolved data addresses are modeled; unresolved stack, indexed and register-dependent accesses are counted but excluded from miss penalties and state propagation, so modeled hits remain optimistic."
+            .to_owned(),
+        "Base-register address recovery is bounded and not path-sensitive.".to_owned(),
+        region_caveat,
+    ];
+    if abstract_mode {
+        caveats.push(
+            "Call-return edges apply per-function callee eviction summaries unless an unresolved access forces conservative full invalidation."
+                .to_owned(),
+        );
+    } else {
+        caveats.push(
+            "Dirty-line writeback, store buffers, prefetch and inter-function data-cache state are not modeled."
+                .to_owned(),
+        );
+    }
+    caveats.push(
+        "Miss penalties are added to the base block cost; configured fetch wait states are not replaced."
+            .to_owned(),
+    );
+    CfgDataCacheInfo {
+        model: if abstract_mode {
+            format!("data-{}-abstract", profile.replacement_name())
+        } else {
+            format!("data-{}", profile.replacement_name())
+        },
         size: profile.size(),
         line_bytes: profile.line_bytes(),
         ways: profile.ways(),
@@ -186,63 +246,153 @@ pub(crate) fn analyze_program(
         blocks_analyzed: 0,
         blocks_fallback: 0,
         persistence: CfgCachePersistenceInfo::new(
-            "data-line-split-lru",
+            if abstract_mode {
+                "data-abstract-persistence"
+            } else {
+                "data-line-split-lru"
+            },
             cache_persistence::caveats(true),
         ),
-        caveats: vec![
-            "Data-cache analysis assumes a cold cache at each function entry.".to_owned(),
-            "Only statically resolved data addresses are modeled; unresolved stack, indexed and register-dependent accesses are counted but excluded from miss penalties and state propagation, so modeled hits remain optimistic."
-                .to_owned(),
-            "Base-register address recovery is bounded and not path-sensitive."
-                .to_owned(),
-            region_caveat,
-            "Dirty-line writeback, store buffers, prefetch and inter-function data-cache state are not modeled."
-                .to_owned(),
-            "Miss penalties are added to the base block cost; configured fetch wait states are not replaced."
-                .to_owned(),
-        ],
-    };
-    let mut persistent_lines = BTreeSet::new();
-    for function in &mut program.functions {
-        if function.cfg.blocks_by_address.is_empty() {
-            continue;
-        }
-        let result = analyze_function(&mut function.cfg, &model);
-        info.memory_accesses = info.memory_accesses.saturating_add(result.memory_accesses);
-        info.resolved_memory_accesses = info
-            .resolved_memory_accesses
-            .saturating_add(result.resolved_memory_accesses);
-        info.unresolved_memory_accesses = info
-            .unresolved_memory_accesses
-            .saturating_add(result.unresolved_memory_accesses);
-        info.non_cacheable_memory_accesses = info
-            .non_cacheable_memory_accesses
-            .saturating_add(result.non_cacheable_memory_accesses);
-        info.line_accesses = info.line_accesses.saturating_add(result.line_accesses);
-        if result.fallback {
-            info.functions_fallback = info.functions_fallback.saturating_add(1);
-            info.blocks_fallback = info.blocks_fallback.saturating_add(result.blocks);
-        } else {
-            info.functions_analyzed = info.functions_analyzed.saturating_add(1);
-            info.blocks_analyzed = info.blocks_analyzed.saturating_add(result.blocks);
-        }
-        info.persistence.loops_analyzed = info
-            .persistence
-            .loops_analyzed
-            .saturating_add(result.persistence.loops_analyzed);
-        info.persistence.loops_persistent = info
-            .persistence
-            .loops_persistent
-            .saturating_add(result.persistence.loops_persistent);
-        for region in &result.persistence.regions {
-            persistent_lines.extend(region.lines.iter().copied());
-            info.persistence
-                .regions
-                .push(cache_persistence::region_info(&function.id, region));
-        }
+        caveats,
     }
-    info.persistence.persistent_lines = u32::try_from(persistent_lines.len()).unwrap_or(u32::MAX);
-    info
+}
+
+fn accumulate_program_result(
+    info: &mut CfgDataCacheInfo,
+    function_id: &FunctionId,
+    result: &FunctionResult,
+    persistent_lines: &mut BTreeSet<u64>,
+) {
+    info.memory_accesses = info.memory_accesses.saturating_add(result.memory_accesses);
+    info.resolved_memory_accesses = info
+        .resolved_memory_accesses
+        .saturating_add(result.resolved_memory_accesses);
+    info.unresolved_memory_accesses = info
+        .unresolved_memory_accesses
+        .saturating_add(result.unresolved_memory_accesses);
+    info.non_cacheable_memory_accesses = info
+        .non_cacheable_memory_accesses
+        .saturating_add(result.non_cacheable_memory_accesses);
+    info.line_accesses = info.line_accesses.saturating_add(result.line_accesses);
+    if result.fallback {
+        info.functions_fallback = info.functions_fallback.saturating_add(1);
+        info.blocks_fallback = info.blocks_fallback.saturating_add(result.blocks);
+    } else {
+        info.functions_analyzed = info.functions_analyzed.saturating_add(1);
+        info.blocks_analyzed = info.blocks_analyzed.saturating_add(result.blocks);
+    }
+    info.persistence.loops_analyzed = info
+        .persistence
+        .loops_analyzed
+        .saturating_add(result.persistence.loops_analyzed);
+    info.persistence.loops_persistent = info
+        .persistence
+        .loops_persistent
+        .saturating_add(result.persistence.loops_persistent);
+    for region in &result.persistence.regions {
+        persistent_lines.extend(region.lines.iter().copied());
+        info.persistence
+            .regions
+            .push(cache_persistence::region_info(function_id, region));
+    }
+}
+
+fn analyze_function_abstract_mode(
+    cfg: &mut FunctionCfg,
+    model: &CacheModel,
+    callee_summaries: &BTreeMap<cfgtime_schema::FunctionId, CalleeEvictionSummary>,
+) -> FunctionResult {
+    let Some(_entry) = cfg.entry else {
+        return FunctionResult::empty();
+    };
+    let nodes: Vec<NodeIndex> = cfg.blocks_by_address.values().copied().collect();
+    let geometry = model.geometry();
+    let traces: BTreeMap<NodeIndex, AccessTrace> = nodes
+        .iter()
+        .map(|node| (*node, block_accesses(&cfg.graph[*node], geometry)))
+        .collect();
+    let state_accesses: BTreeMap<NodeIndex, Vec<CacheAccess>> = traces
+        .iter()
+        .map(|(node, trace)| (*node, trace.lines.clone()))
+        .collect();
+    let (block_results, persistence) = cache_ai::analyze_function_abstract(
+        cfg,
+        &state_accesses,
+        geometry,
+        model.write_allocate,
+        model.invalidate_on_call,
+        callee_summaries,
+    );
+    let mut summary = FunctionResult::empty();
+    for node in nodes {
+        let Some(abs_res) = block_results.get(&node) else {
+            continue;
+        };
+        let Some(trace) = traces.get(&node) else {
+            continue;
+        };
+        let (access_counts, read_counts, write_counts) = line_counts(trace);
+        let lines = access_counts
+            .iter()
+            .map(|(line, accesses)| {
+                let (hits_min, hits_max) =
+                    abs_res.hits_by_line.get(line).copied().unwrap_or((0, 0));
+                CfgBlockDataCacheLine {
+                    line: Addr::new(model.line_address(*line)),
+                    accesses: *accesses,
+                    reads: read_counts.get(line).copied().unwrap_or(0),
+                    writes: write_counts.get(line).copied().unwrap_or(0),
+                    classification: if hits_min == *accesses {
+                        CfgCacheLineClass::AlwaysHit
+                    } else if hits_max == 0 {
+                        CfgCacheLineClass::AlwaysMiss
+                    } else {
+                        CfgCacheLineClass::MayHit
+                    },
+                    hits_min,
+                    hits_max,
+                    misses_min: accesses.saturating_sub(hits_max),
+                    misses_max: accesses.saturating_sub(hits_min),
+                }
+            })
+            .collect();
+        let line_accesses = trace.line_accesses();
+        let block = &mut cfg.graph[node];
+        block.data_cache = Some(CfgBlockDataCache {
+            memory_accesses: trace.memory_accesses,
+            resolved_memory_accesses: trace.resolved_memory_accesses,
+            unresolved_memory_accesses: trace.unresolved_memory_accesses,
+            non_cacheable_memory_accesses: trace.non_cacheable_memory_accesses,
+            line_accesses,
+            misses_min: abs_res.misses_min,
+            misses_max: abs_res.misses_max,
+            entry_states: 1,
+            fallback: false,
+            lines,
+        });
+        add_penalty(
+            &mut block.cycles,
+            abs_res.misses_min,
+            abs_res.misses_max,
+            model.miss_penalty,
+        );
+        summary.blocks = summary.blocks.saturating_add(1);
+        summary.memory_accesses = summary
+            .memory_accesses
+            .saturating_add(trace.memory_accesses);
+        summary.resolved_memory_accesses = summary
+            .resolved_memory_accesses
+            .saturating_add(trace.resolved_memory_accesses);
+        summary.unresolved_memory_accesses = summary
+            .unresolved_memory_accesses
+            .saturating_add(trace.unresolved_memory_accesses);
+        summary.non_cacheable_memory_accesses = summary
+            .non_cacheable_memory_accesses
+            .saturating_add(trace.non_cacheable_memory_accesses);
+        summary.line_accesses = summary.line_accesses.saturating_add(line_accesses);
+    }
+    summary.persistence = persistence;
+    summary
 }
 
 struct FunctionResult {
