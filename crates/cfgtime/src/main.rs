@@ -10,6 +10,7 @@ use cfgtime::cfg::{self, CfgFunction, ProgramCfg};
 use cfgtime::elf_view;
 use cfgtime::loader::{self, Image};
 use cfgtime::passes;
+use cfgtime::tdg::{self, TdgExportOptions, TimeUnit};
 use cfgtime::text_report;
 use cfgtime::timing::parse_frequency;
 use clap::{Parser, ValueEnum};
@@ -72,9 +73,21 @@ struct Cli {
     #[arg(long, value_enum)]
     format: Option<OutputFormat>,
 
-    /// Graph view: the program CFG or the loaded ELF layout.
+    /// Graph view: the program CFG, the loaded ELF layout, or a
+    /// `PrioritizedTPN` Timed Dependency Graph (`tdg`).
     #[arg(long, value_enum, default_value_t = View::Cfg)]
     view: View,
+
+    /// Populate `"wcet_kind": "pending"` task nodes in an existing
+    /// `PrioritizedTPN` TDG JSON template using analyzed ELF timing bounds.
+    #[arg(long, value_name = "PATH")]
+    populate_tdg: Option<PathBuf>,
+
+    /// Integer time unit for `PrioritizedTPN` TDG export/population (`cycles`,
+    /// `ns`, `us`, or `ms`). Defaults to `ns` when frequency is known, else
+    /// `cycles`.
+    #[arg(long, value_enum)]
+    time_unit: Option<TimeUnitArg>,
 
     /// Select one function for CFG output by name, symbol, task alias, or 0x
     /// address. Task names map to their task entry function.
@@ -152,10 +165,30 @@ impl From<PathAnalysisArg> for PathAnalysis {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+enum TimeUnitArg {
+    Cycles,
+    Ns,
+    Us,
+    Ms,
+}
+
+impl From<TimeUnitArg> for TimeUnit {
+    fn from(value: TimeUnitArg) -> Self {
+        match value {
+            TimeUnitArg::Cycles => Self::Cycles,
+            TimeUnitArg::Ns => Self::Ns,
+            TimeUnitArg::Us => Self::Us,
+            TimeUnitArg::Ms => Self::Ms,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 enum View {
     Cfg,
     #[value(alias = "loader")]
     Elf,
+    Tdg,
 }
 
 fn select_cfg_functions<'a>(
@@ -200,6 +233,7 @@ fn render_view(
             }
         },
         View::Elf => unreachable!("ELF view is rendered before analysis"),
+        View::Tdg => unreachable!("TDG view is rendered directly after analysis"),
     };
     Ok(rendered)
 }
@@ -263,23 +297,45 @@ fn main() -> Result<()> {
         .map_err(anyhow::Error::msg)?;
     let format = cli.format.unwrap_or(match cli.view {
         View::Elf => OutputFormat::Mermaid,
-        View::Cfg => OutputFormat::Json,
+        View::Cfg | View::Tdg => OutputFormat::Json,
     });
-    let image =
-        loader::load(input).with_context(|| format!("failed to load {}", input.display()))?;
-    if cli.view != View::Cfg
+    let tdg_mode = cli.populate_tdg.is_some() || cli.view == View::Tdg;
+    if cli.populate_tdg.is_some() && cli.view == View::Elf {
+        anyhow::bail!("--populate-tdg cannot be combined with --view elf");
+    }
+    if cli.view == View::Elf
         && (cli.function.is_some()
             || cli.all_functions
             || cli.reachable_from.is_some()
             || cli.no_prune_runtime
             || cli.no_cfg_instructions
             || cli.require_safe
-            || !cli.flowfacts.is_empty())
+            || !cli.flowfacts.is_empty()
+            || cli.time_unit.is_some())
     {
         anyhow::bail!(
-            "--function, --all-functions, --reachable-from, --no-prune-runtime, --no-cfg-instructions, --require-safe and --flowfacts are only supported with --view cfg"
+            "--function, --all-functions, --reachable-from, --no-prune-runtime, --no-cfg-instructions, --require-safe, --flowfacts and --time-unit are not supported with --view elf"
         );
     }
+    if tdg_mode
+        && (cli.function.is_some()
+            || cli.all_functions
+            || cli.reachable_from.is_some()
+            || cli.no_prune_runtime
+            || cli.no_cfg_instructions)
+    {
+        anyhow::bail!(
+            "--function, --all-functions, --reachable-from, --no-prune-runtime and --no-cfg-instructions are only supported with --view cfg"
+        );
+    }
+    if tdg_mode && format != OutputFormat::Json {
+        anyhow::bail!("TDG export and --populate-tdg only support --format json");
+    }
+    if cli.time_unit.is_some() && !tdg_mode {
+        anyhow::bail!("--time-unit is only supported with --view tdg or --populate-tdg");
+    }
+    let image =
+        loader::load(input).with_context(|| format!("failed to load {}", input.display()))?;
     if cli.view == View::Elf {
         if board_profile.is_some() {
             anyhow::bail!("--board-profile is only supported for CFG analysis");
@@ -310,7 +366,7 @@ fn main() -> Result<()> {
     }
     let options = AnalysisOptions {
         cpu: cli.cpu.clone(),
-        board_profile,
+        board_profile: board_profile.clone(),
         frequency_hz,
         max_diagnostics: cli.max_diagnostics,
         path_analysis,
@@ -319,6 +375,28 @@ fn main() -> Result<()> {
         ..AnalysisOptions::default()
     };
     let analysis = analyze_with_cfg(&image, &options).context("analysis failed")?;
+    if tdg_mode {
+        let artifact_label = input
+            .file_name()
+            .and_then(std::ffi::OsStr::to_str)
+            .map(str::to_owned);
+        let tdg_options = TdgExportOptions {
+            time_unit: cli.time_unit.map(Into::into),
+            artifact_label,
+        };
+        let rendered = if let Some(template_path) = cli.populate_tdg.as_deref() {
+            let template_json = std::fs::read_to_string(template_path).with_context(|| {
+                format!("failed to read TDG template {}", template_path.display())
+            })?;
+            tdg::populate_tdg_json(&template_json, &analysis.cfg, &tdg_options)
+                .map_err(anyhow::Error::msg)?
+        } else {
+            tdg::export_tdg_json(&analysis.cfg, board_profile.as_ref(), &tdg_options)
+                .map_err(anyhow::Error::msg)?
+        };
+        write_rendered(&cli, &rendered)?;
+        return Ok(());
+    }
     let cfg_functions =
         select_cfg_functions(&cli, &analysis.cfg, &image).map_err(anyhow::Error::msg)?;
 
