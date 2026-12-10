@@ -10,6 +10,7 @@ use cfgtime::cfg::{self, CfgFunction, ProgramCfg};
 use cfgtime::elf_view;
 use cfgtime::loader::{self, Image};
 use cfgtime::passes;
+use cfgtime::ptpn_bridge::{self, PtpnVerifyOptions};
 use cfgtime::tdg::{self, TdgExportOptions, TimeUnit};
 use cfgtime::text_report;
 use cfgtime::timing::parse_frequency;
@@ -82,6 +83,22 @@ struct Cli {
     /// `PrioritizedTPN` TDG JSON template using analyzed ELF timing bounds.
     #[arg(long, value_name = "PATH")]
     populate_tdg: Option<PathBuf>,
+
+    /// Run end-to-end `CFGTime -> TDG -> PrioritizedTPN` schedulability and
+    /// response-time verification and print an attributed verification report.
+    #[arg(long)]
+    verify_system: bool,
+
+    /// Explicit path to the `PrioritizedTPN` `ptpn` executable (requires
+    /// `--verify-system`). Falls back to `PTPN_BIN` and `PATH`.
+    #[arg(long, value_name = "PATH", requires = "verify_system")]
+    ptpn_bin: Option<PathBuf>,
+
+    /// Override preemption recovery cost (in `--time-unit`) passed to
+    /// `ptpn analyze --recovery-cost` (requires `--verify-system`). Defaults to
+    /// quantized `CRPD` `max_recovery_cost_cycles` when available.
+    #[arg(long, value_name = "N", requires = "verify_system")]
+    recovery_cost: Option<u64>,
 
     /// Integer time unit for `PrioritizedTPN` TDG export/population (`cycles`,
     /// `ns`, `us`, or `ms`). Defaults to `ns` when frequency is known, else
@@ -300,6 +317,10 @@ fn main() -> Result<()> {
         View::Cfg | View::Tdg => OutputFormat::Json,
     });
     let tdg_mode = cli.populate_tdg.is_some() || cli.view == View::Tdg;
+    let verify_mode = cli.verify_system;
+    if verify_mode && cli.view == View::Elf {
+        anyhow::bail!("--verify-system cannot be combined with --view elf");
+    }
     if cli.populate_tdg.is_some() && cli.view == View::Elf {
         anyhow::bail!("--populate-tdg cannot be combined with --view elf");
     }
@@ -317,7 +338,7 @@ fn main() -> Result<()> {
             "--function, --all-functions, --reachable-from, --no-prune-runtime, --no-cfg-instructions, --require-safe, --flowfacts and --time-unit are not supported with --view elf"
         );
     }
-    if tdg_mode
+    if (tdg_mode || verify_mode)
         && (cli.function.is_some()
             || cli.all_functions
             || cli.reachable_from.is_some()
@@ -328,11 +349,16 @@ fn main() -> Result<()> {
             "--function, --all-functions, --reachable-from, --no-prune-runtime and --no-cfg-instructions are only supported with --view cfg"
         );
     }
-    if tdg_mode && format != OutputFormat::Json {
+    if verify_mode && !matches!(format, OutputFormat::Json | OutputFormat::Text) {
+        anyhow::bail!("--verify-system only supports --format json or --format text");
+    }
+    if tdg_mode && !verify_mode && format != OutputFormat::Json {
         anyhow::bail!("TDG export and --populate-tdg only support --format json");
     }
-    if cli.time_unit.is_some() && !tdg_mode {
-        anyhow::bail!("--time-unit is only supported with --view tdg or --populate-tdg");
+    if cli.time_unit.is_some() && !tdg_mode && !verify_mode {
+        anyhow::bail!(
+            "--time-unit is only supported with --view tdg, --populate-tdg, or --verify-system"
+        );
     }
     let image =
         loader::load(input).with_context(|| format!("failed to load {}", input.display()))?;
@@ -375,6 +401,75 @@ fn main() -> Result<()> {
         ..AnalysisOptions::default()
     };
     let analysis = analyze_with_cfg(&image, &options).context("analysis failed")?;
+    if verify_mode {
+        let artifact_label = input
+            .file_name()
+            .and_then(std::ffi::OsStr::to_str)
+            .map(str::to_owned);
+        let tdg_options = TdgExportOptions {
+            time_unit: cli.time_unit.map(Into::into),
+            artifact_label,
+        };
+        let tdg_json = if let Some(template_path) = cli.populate_tdg.as_deref() {
+            let template_json = std::fs::read_to_string(template_path).with_context(|| {
+                format!("failed to read TDG template {}", template_path.display())
+            })?;
+            tdg::populate_tdg_json(&template_json, &analysis.cfg, &tdg_options)
+                .map_err(anyhow::Error::msg)?
+        } else {
+            tdg::export_tdg_json(&analysis.cfg, board_profile.as_ref(), &tdg_options)
+                .map_err(anyhow::Error::msg)?
+        };
+
+        let freq_hz = tdg::program_frequency_hz(&analysis.cfg);
+        let unit = tdg::resolve_time_unit(cli.time_unit.map(Into::into), freq_hz)
+            .map_err(anyhow::Error::msg)?;
+        let (recovery_cost, recovery_cost_source) = if let Some(explicit) = cli.recovery_cost {
+            (explicit, "cli")
+        } else if let Some(crpd) = &analysis.cfg.crpd
+            && crpd.max_recovery_cost_cycles > 0
+        {
+            (
+                tdg::quantize_recovery_cost(crpd.max_recovery_cost_cycles, freq_hz, unit)
+                    .map_err(anyhow::Error::msg)?,
+                "crpd",
+            )
+        } else {
+            (0, "none")
+        };
+
+        let ptpn_bin = ptpn_bridge::resolve_ptpn_binary(cli.ptpn_bin.as_deref())
+            .map_err(anyhow::Error::msg)?;
+        let report = ptpn_bridge::verify_tdg_with_ptpn(
+            &tdg_json,
+            &analysis.cfg,
+            &PtpnVerifyOptions {
+                ptpn_bin,
+                recovery_cost,
+                max_states: None,
+                time_unit: unit,
+            },
+            recovery_cost_source,
+        )
+        .map_err(anyhow::Error::msg)?;
+
+        let rendered = match format {
+            OutputFormat::Json => ptpn_bridge::render_json(&report).map_err(anyhow::Error::msg)?,
+            OutputFormat::Text => ptpn_bridge::render_text(&report),
+            OutputFormat::Dot | OutputFormat::Mermaid => {
+                unreachable!("validated --verify-system format")
+            }
+        };
+        write_rendered(&cli, &rendered)?;
+        if !report.schedulable {
+            anyhow::bail!(
+                "system verification reported unschedulable TDG (deadline_misses={}, deadlock_states={})",
+                report.deadline_misses,
+                report.deadlock_states
+            );
+        }
+        return Ok(());
+    }
     if tdg_mode {
         let artifact_label = input
             .file_name()
