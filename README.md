@@ -681,7 +681,6 @@ docs/text-report.md       readable CFG/WCET report sections and semantics
 docs/flow-facts.md        F4/FFX import, contexts, conflicts and merge rules
 docs/timing-models.md     timing-model classes, bounded assumptions and --cpu names
 docs/analysis-architecture.md  pass model, soundness contract and precision roadmap
-docs/roadmap.md           next-generation Binary AI + PrioritizedTPN scheduling roadmap
 docs/layered-model.md     local WCET -> layered system model and coarse bound
 docs/board-profile.md     board clocks, memory fetch costs and cycle overrides
 docs/analysis-profile.md  recommended firmware build flags and inline DWARF
@@ -699,7 +698,6 @@ See [docs/cfg-format.md](docs/cfg-format.md) for the CFG model,
 [docs/timing-models.md](docs/timing-models.md) for timing-model classes and
 bounded assumptions, [docs/analysis-architecture.md](docs/analysis-architecture.md)
 for the pass model and precision roadmap,
-[docs/roadmap.md](docs/roadmap.md) for the next-generation binary abstract-interpretation and [PrioritizedTPN](https://github.com/kevindadi/PrioritizedTPN) scheduling roadmap,
 [docs/layered-model.md](docs/layered-model.md) for the layered system model,
 [docs/analysis-profile.md](docs/analysis-profile.md)
 for the recommended firmware build profile,
