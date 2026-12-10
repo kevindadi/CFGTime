@@ -349,9 +349,11 @@ missing metadata falls back to the existing bounded heuristics.
 
 ## JSON document
 
-`cfg_schema_version` is `2.48`.
+`cfg_schema_version` is `2.49`.
 Every document contains image metadata, diagnostics, and the selected
-functions. Version 2.48 adds Physical Memory Attribute (PMA) `cacheable`/`mmio`
+functions. Version 2.49 adds `stack_usage` (interprocedural worst-case
+call-stack depth bounds per function and execution root plus nested ISR
+bounds). Version 2.48 adds Physical Memory Attribute (PMA) `cacheable`/`mmio`
 region handling (`instructions[].memory_accesses[].cacheable`,
 `data_cache.non_cacheable_memory_accesses`) and top-level `crpd` (ECB/UCB
 Cache-Related Preemption Delay recovery costs). Version 2.47 adds `CfgMemoryResolution::Stack` (`"stack"`),
@@ -439,7 +441,7 @@ global data.
 
 ```json
 {
-  "cfg_schema_version": "2.48",
+  "cfg_schema_version": "2.49",
   "image": { "arch": "riscv32", "...": "..." },
   "timing": { "models": [], "frequency_domains": [] },
   "wcet": {
@@ -801,6 +803,7 @@ inlined Rust functions. It is independent of `--no-cfg-instructions`. See
 | `cache` | instruction-cache model parameters, analysis counts, line-split first-miss regions and caveats |
 | `data_cache` | data-cache model parameters, access coverage (`non_cacheable_memory_accesses` when non-zero), analysis counts, line-split first-miss regions and caveats |
 | `crpd` | Cache-Related Preemption Delay (`ecb-ucb-set-intersection`), per-root I-Cache/D-Cache ECB/UCB counts, self UCB refill bounds and pairwise `max_recovery_cost_cycles` |
+| `stack_usage` | worst-case call-stack depth (`value-ai-callgraph-stack`), per-function local and inclusive stack bounds, deepest call chains, and `worst_case_isr_nested_bytes` |
 | `branch_prediction` | branch-prediction model parameters, branch counts and caveats |
 | `branch_target_buffer` | BTB geometry, miss penalty, transfer/function coverage and caveats |
 | `return_address_stack` | RAS geometry, miss penalty, return/function coverage and caveats |
@@ -1235,10 +1238,23 @@ Graph (TDG) JSON directly from analyzed Rust `no_std` ELFs:
 - `--verify-system`: exports or populates the TDG model, invokes `PrioritizedTPN`
   (`ptpn check` and `ptpn analyze --export-metrics`), passes the computed
   `CRPD` `max_recovery_cost_cycles` (quantized to `--time-unit`) via
-  `--recovery-cost`, and emits an attributed verification report (`--format json`
-  or `--format text`) mapping witness steps and tasks back to ELF symbols,
-  addresses, lock names, and DWARF `file:line` source locations.
+  `--recovery-cost`, synthesizes bottleneck `advisories` from
+  `wcrt_decomposition`, and emits an attributed verification report (`--format
+  json` or `--format text`) mapping witness steps and tasks back to ELF
+  symbols, addresses, lock names, and DWARF `file:line` source locations.
+- `--plan-system`: exports or populates the TDG model and invokes
+  `PrioritizedTPN allocate` to search Pareto-optimal multi-core task-to-core
+  allocations, attributing the selected core mapping and Pareto frontier back to
+  ELF symbols and DWARF source lines (`--require-safe` enforces
+  `--require-certified-wcet`).
+- `--objective <max-wcrt|max-utilization|max-load>`: allocation objective for
+  `--plan-system` (default `max-wcrt`).
+- `--max-candidates <N>`: candidate evaluation cap passed to `ptpn allocate`
+  (requires `--plan-system`).
+- `--num-cpus <N>`: overrides `configuration.num_cpus` and expands task
+  `allowed_cores` to `0..N` for `--plan-system`.
 - `--ptpn-bin <PATH>`: explicit path to the `PrioritizedTPN` `ptpn` binary
-  (requires `--verify-system`; defaults to `PTPN_BIN` env var or `PATH`).
+  (requires `--verify-system` or `--plan-system`; defaults to `PTPN_BIN` env
+  var or `PATH`).
 - `--recovery-cost <N>`: explicit `--recovery-cost` override in `--time-unit`
   (requires `--verify-system`).
