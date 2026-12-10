@@ -349,9 +349,13 @@ missing metadata falls back to the existing bounded heuristics.
 
 ## JSON document
 
-`cfg_schema_version` is `2.49`.
+`cfg_schema_version` is `2.50`.
 Every document contains image metadata, diagnostics, and the selected
-functions. Version 2.49 adds `stack_usage` (interprocedural worst-case
+functions. Version 2.50 adds `async_poll` (Rust `async fn` / Embassy `::poll`
+discriminant step decomposition with panic-arm pruning) and
+`analysis = "abstract"` mode on `[instruction_cache]` / `[data_cache]` (Ferdinand
+& Wilhelm Must/May/Persistence abstract LRU interpretation with interprocedural
+callee eviction summaries). Version 2.49 adds `stack_usage` (interprocedural worst-case
 call-stack depth bounds per function and execution root plus nested ISR
 bounds). Version 2.48 adds Physical Memory Attribute (PMA) `cacheable`/`mmio`
 region handling (`instructions[].memory_accesses[].cacheable`,
@@ -441,7 +445,7 @@ global data.
 
 ```json
 {
-  "cfg_schema_version": "2.49",
+  "cfg_schema_version": "2.50",
   "image": { "arch": "riscv32", "...": "..." },
   "timing": { "models": [], "frequency_domains": [] },
   "wcet": {
@@ -804,6 +808,7 @@ inlined Rust functions. It is independent of `--no-cfg-instructions`. See
 | `data_cache` | data-cache model parameters, access coverage (`non_cacheable_memory_accesses` when non-zero), analysis counts, line-split first-miss regions and caveats |
 | `crpd` | Cache-Related Preemption Delay (`ecb-ucb-set-intersection`), per-root I-Cache/D-Cache ECB/UCB counts, self UCB refill bounds and pairwise `max_recovery_cost_cycles` |
 | `stack_usage` | worst-case call-stack depth (`value-ai-callgraph-stack`), per-function local and inclusive stack bounds, deepest call chains, and `worst_case_isr_nested_bytes` |
+| `async_poll` | Rust `async fn` / Embassy `::poll` discriminant-selected state steps (`step_index`, `is_panic_arm`, `callees`, `[bcet_cycles, wcet_cycles]`) |
 | `branch_prediction` | branch-prediction model parameters, branch counts and caveats |
 | `branch_target_buffer` | BTB geometry, miss penalty, transfer/function coverage and caveats |
 | `return_address_stack` | RAS geometry, miss penalty, return/function coverage and caveats |
