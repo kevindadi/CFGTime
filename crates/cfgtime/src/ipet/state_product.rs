@@ -43,6 +43,7 @@ pub(super) enum PersistenceCacheKind {
     Data,
 }
 
+#[derive(Clone)]
 pub(super) struct CachePersistenceIpetModel {
     pub(super) kind: PersistenceCacheKind,
     pub(super) geometry: CacheGeometry,
@@ -51,7 +52,7 @@ pub(super) struct CachePersistenceIpetModel {
     pub(super) analysis: cache_persistence::PersistenceAnalysis,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct CachePersistenceModels {
     pub(super) instruction: Option<CachePersistenceIpetModel>,
     pub(super) data: Option<CachePersistenceIpetModel>,
@@ -244,6 +245,7 @@ impl BranchInterprocModel {
             FactScope::Insensitive,
             &loops,
             &CacheIpetModels::default(),
+            &CachePersistenceModels::default(),
             Some(&branch),
             &BTreeMap::new(),
             None,
@@ -402,6 +404,8 @@ pub(super) fn build_cache_ipet_models(
     let mut models = CacheIpetModels::default();
     if let Some(info) = &program.cache
         && info.invalidate_on_call
+        && !info.model.ends_with("-abstract")
+        && info.model.contains("lru")
         && info.sets > 0
         && info.line_bytes > 0
         && let Ok(ways) = usize::try_from(info.ways)
@@ -425,6 +429,8 @@ pub(super) fn build_cache_ipet_models(
     }
     if let Some(info) = &program.data_cache
         && info.invalidate_on_call
+        && !info.model.ends_with("-abstract")
+        && info.model.contains("lru")
         && info.sets > 0
         && info.line_bytes > 0
         && let Ok(ways) = usize::try_from(info.ways)
@@ -873,6 +879,7 @@ pub(super) fn state_base_cost(
     node: NodeIndex,
     call_cycles: &BTreeMap<NodeIndex, f64>,
     models: &CacheIpetModels,
+    persistence_overlay: &CachePersistenceModels,
     branch: Option<&BranchIpetModel>,
     pipeline_cost: Option<(f64, f64)>,
     btb_model: Option<&BtbIpetModel>,
@@ -884,8 +891,16 @@ pub(super) fn state_base_cost(
         && let Some(cache) = &block.cache
     {
         cost -= f64::from(cache.misses_max) * f64::from(model.miss_penalty);
+    } else if let Some(model) = &persistence_overlay.instruction
+        && let Some(cache) = &block.cache
+    {
+        cost -= f64::from(cache.misses_max) * f64::from(model.miss_penalty);
     }
     if let Some(model) = &models.data
+        && let Some(cache) = &block.data_cache
+    {
+        cost -= f64::from(cache.misses_max) * f64::from(model.miss_penalty);
+    } else if let Some(model) = &persistence_overlay.data
         && let Some(cache) = &block.data_cache
     {
         cost -= f64::from(cache.misses_max) * f64::from(model.miss_penalty);
@@ -947,6 +962,7 @@ pub(super) fn state_product_node(
     key: StateProductKey,
     call_cycles: &BTreeMap<NodeIndex, f64>,
     models: &CacheIpetModels,
+    persistence_overlay: &CachePersistenceModels,
     branch: Option<&BranchIpetModel>,
     pipeline_model: Option<&PipelineFunctionModel>,
     btb_model: Option<&BtbIpetModel>,
@@ -996,6 +1012,7 @@ pub(super) fn state_product_node(
         key.node,
         call_cycles,
         models,
+        persistence_overlay,
         branch,
         pipeline_cost,
         btb_model,
@@ -1081,6 +1098,7 @@ pub(super) fn build_state_product_graph(
     reachable_nodes: &BTreeSet<NodeIndex>,
     call_cycles: &BTreeMap<NodeIndex, f64>,
     models: &CacheIpetModels,
+    persistence_overlay: &CachePersistenceModels,
     branch: Option<&BranchIpetModel>,
     pipeline_model: Option<&PipelineFunctionModel>,
     branch_interproc: Option<&BranchInterprocModel>,
@@ -1108,6 +1126,7 @@ pub(super) fn build_state_product_graph(
         start_key,
         call_cycles,
         models,
+        persistence_overlay,
         branch,
         pipeline_model,
         btb_model,
@@ -1198,6 +1217,7 @@ pub(super) fn build_state_product_graph(
                         next_key,
                         call_cycles,
                         models,
+                        persistence_overlay,
                         branch,
                         pipeline_model,
                         btb_model,
@@ -1793,6 +1813,7 @@ pub(super) fn solve_function_with_state_products(
     scope: FactScope<'_>,
     loops: &[LoopModel],
     models: &CacheIpetModels,
+    cache_persistence: &CachePersistenceModels,
     branch: Option<&BranchIpetModel>,
     pipeline_stalls: &BTreeMap<EdgeIndex, f64>,
     pipeline_model: Option<&PipelineFunctionModel>,
@@ -1802,12 +1823,25 @@ pub(super) fn solve_function_with_state_products(
     ras_model: Option<&RasIpetModel>,
     allow_partition: bool,
 ) -> Result<Option<IpetOutcome>, IpetError> {
+    let persistence_overlay = CachePersistenceModels {
+        instruction: if models.instruction.is_none() {
+            cache_persistence.instruction.clone()
+        } else {
+            None
+        },
+        data: if models.data.is_none() {
+            cache_persistence.data.clone()
+        } else {
+            None
+        },
+    };
     let Some((mut product_nodes, mut product_edges)) = build_state_product_graph(
         cfg,
         entry,
         reachable_nodes,
         call_cycles,
         models,
+        &persistence_overlay,
         branch,
         pipeline_model,
         branch_interproc,
@@ -1819,7 +1853,7 @@ pub(super) fn solve_function_with_state_products(
     };
 
     let mut partitioning = None;
-    if allow_partition {
+    if allow_partition && persistence_overlay.is_empty() {
         let analysis = cfg.analyze_graph();
         let fact_blocks = non_loop_fact_blocks(cfg, facts, function_id, scope);
         if state_partition_eligible(cfg, &analysis, facts, function_id, scope)
@@ -2069,6 +2103,59 @@ pub(super) fn solve_function_with_state_products(
         }
     }
 
+    let mut cache_variables = 0_usize;
+    let mut cache_conflicts = 0_usize;
+    let mut cache_conflict_sets = 0_usize;
+    let mut cache_conflict_lines = 0_usize;
+    if !persistence_overlay.is_empty() {
+        let block_execution = |node: NodeIndex| -> Expression {
+            let Some(indices) = nodes_by_block.get(&node) else {
+                return Expression::from(0.0);
+            };
+            let mut expression = Expression::from(0.0);
+            for index in indices {
+                expression += node_variables[*index];
+            }
+            expression
+        };
+        let loop_entries = |loop_: &LoopModel| -> Expression {
+            let mut expression = Expression::from(if loop_.is_entry { 1.0 } else { 0.0 });
+            for edge in &loop_.entry_edges {
+                expression += edge_expression(*edge);
+            }
+            expression
+        };
+        for model in [&persistence_overlay.instruction, &persistence_overlay.data]
+            .into_iter()
+            .flatten()
+        {
+            let application = add_cache_persistence_model(
+                &mut vars,
+                model,
+                cfg,
+                reachable_nodes,
+                loops,
+                &block_execution,
+                &loop_entries,
+                &mut constraints,
+                &mut objective,
+            );
+            cache_variables = cache_variables.saturating_add(application.variables);
+            cache_conflicts = cache_conflicts.saturating_add(application.conflicts);
+            cache_conflict_sets = cache_conflict_sets.saturating_add(application.conflict_sets);
+            cache_conflict_lines = cache_conflict_lines.saturating_add(application.conflict_lines);
+        }
+        if node_variables
+            .len()
+            .saturating_add(edge_variables.len())
+            .saturating_add(exit_variables.len())
+            .saturating_add(cache_variables)
+            > MAX_MODEL_VARIABLES
+        {
+            return Err(IpetError::Unknown("ipet-model-too-large".to_owned()));
+        }
+    }
+
     let exit_solve = branch_interproc.is_some() && entry_prediction.is_some();
     let exit_vars = exit_solve.then(|| vars.clone());
     let exit_constraints = exit_solve.then(|| constraints.clone());
@@ -2210,8 +2297,16 @@ pub(super) fn solve_function_with_state_products(
             status: status.to_owned(),
             objective,
             partitioning,
-            cache_model: (!models.is_empty()).then(|| "state-product".to_owned()),
-            cache_conflicts: None,
+            cache_model: if models.is_empty() {
+                cache_model_name(false, cache_conflicts, &persistence_overlay)
+            } else {
+                Some("state-product".to_owned())
+            },
+            cache_conflicts: cache_conflict_info(
+                cache_conflict_sets,
+                cache_conflict_lines,
+                cache_conflicts,
+            ),
             cache_ccg: None,
             pipeline_model: pipeline_model.map(|model| {
                 if model.is_abstract() {

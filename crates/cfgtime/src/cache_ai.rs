@@ -16,8 +16,9 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use cfgtime_schema::FunctionId;
 use petgraph::Direction;
 use petgraph::stable_graph::NodeIndex;
-use petgraph::visit::EdgeRef;
+use petgraph::visit::{EdgeRef, IntoEdgeReferences};
 
+use crate::board_profile::CacheReplacement;
 use crate::cache_persistence::{PersistenceAnalysis, PersistenceRegion};
 use crate::cache_state::{
     CacheAccess, CacheAccessKind, CacheGeometry, data_accesses, instruction_accesses,
@@ -67,8 +68,27 @@ impl CalleeEvictionSummary {
     }
 }
 
+/// Effective Must-domain associativity for a given replacement policy.
+///
+/// For tree-PLRU (`k` ways, power of 2), Reineke et al. (2007) show that any
+/// element referenced within the most recent `log2(k) + 1` distinct accesses
+/// cannot be evicted (`evict(PLRU, k) = log2(k) + 1`).
+#[must_use]
+pub(crate) fn effective_must_ways(ways: usize, replacement: CacheReplacement) -> usize {
+    match replacement {
+        CacheReplacement::Lru | CacheReplacement::Fifo => ways,
+        CacheReplacement::Plru => {
+            if ways <= 2 {
+                ways
+            } else {
+                usize::try_from(ways.ilog2()).unwrap_or(0).saturating_add(1)
+            }
+        }
+    }
+}
+
 /// Abstract Must-cache state: maps each guaranteed-resident line to an upper
-/// bound on its LRU age (`0..ways`).
+/// bound on its age (`0..ways` for LRU/FIFO, `0..effective_must_ways` for PLRU).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct MustCacheState {
     sets: Vec<BTreeMap<u64, usize>>,
@@ -100,8 +120,19 @@ impl MustCacheState {
         Self { sets }
     }
 
+    #[cfg(test)]
     pub(crate) fn access(&mut self, line: u64, geometry: CacheGeometry, allocate: bool) -> bool {
-        if geometry.ways == 0 || self.sets.is_empty() {
+        self.access_lru_with_limit(line, geometry, allocate, geometry.ways)
+    }
+
+    pub(crate) fn access_lru_with_limit(
+        &mut self,
+        line: u64,
+        geometry: CacheGeometry,
+        allocate: bool,
+        max_ways: usize,
+    ) -> bool {
+        if max_ways == 0 || self.sets.is_empty() {
             return false;
         }
         let set_idx = usize::try_from(line % geometry.sets.max(1)).unwrap_or(0);
@@ -113,14 +144,14 @@ impl MustCacheState {
         if !allocate && !must_hit {
             return false;
         }
-        let limit = old_age.unwrap_or(geometry.ways);
+        let limit = old_age.unwrap_or(max_ways);
         let mut next = BTreeMap::new();
         for (&existing_line, &age) in set.iter() {
             if existing_line == line {
                 continue;
             }
             let new_age = if age < limit { age + 1 } else { age };
-            if new_age < geometry.ways {
+            if new_age < max_ways {
                 next.insert(existing_line, new_age);
             }
         }
@@ -129,8 +160,14 @@ impl MustCacheState {
         must_hit
     }
 
-    pub(crate) fn apply_callee_eviction(&mut self, eviction: &CalleeEvictionSummary, ways: usize) {
-        if eviction.full_invalidation {
+    pub(crate) fn apply_callee_eviction(
+        &mut self,
+        eviction: &CalleeEvictionSummary,
+        ways: usize,
+        replacement: CacheReplacement,
+    ) {
+        let eff_ways = effective_must_ways(ways, replacement);
+        if eviction.full_invalidation || eff_ways == 0 {
             for set in &mut self.sets {
                 set.clear();
             }
@@ -143,14 +180,14 @@ impl MustCacheState {
             }
             set.retain(|_, age| {
                 *age = age.saturating_add(delta);
-                *age < ways
+                *age < eff_ways
             });
         }
     }
 }
 
 /// Abstract May-cache state: maps each potentially-resident line to a lower
-/// bound on its LRU age (`0..ways`), or `top = true` when any line might reside.
+/// bound on its age (`0..ways`), or `top = true` when any line might reside.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct MayCacheState {
     sets: Vec<BTreeMap<u64, usize>>,
@@ -191,7 +228,12 @@ impl MayCacheState {
         Self { sets, top: false }
     }
 
-    pub(crate) fn access(&mut self, line: u64, geometry: CacheGeometry, allocate: bool) -> bool {
+    pub(crate) fn access_lru(
+        &mut self,
+        line: u64,
+        geometry: CacheGeometry,
+        allocate: bool,
+    ) -> bool {
         if self.top {
             return true;
         }
@@ -223,6 +265,40 @@ impl MayCacheState {
         may_hit
     }
 
+    pub(crate) fn access_plru(
+        &mut self,
+        line: u64,
+        geometry: CacheGeometry,
+        allocate: bool,
+    ) -> bool {
+        if geometry.ways <= 2 {
+            return self.access_lru(line, geometry, allocate);
+        }
+        if self.top {
+            return true;
+        }
+        if self.sets.is_empty() {
+            return false;
+        }
+        let set_idx = usize::try_from(line % geometry.sets.max(1)).unwrap_or(0);
+        let Some(set) = self.sets.get_mut(set_idx) else {
+            return false;
+        };
+        let may_hit = set.contains_key(&line);
+        if allocate || may_hit {
+            // 4+ way tree-PLRU can retain previously loaded lines across arbitrary
+            // interleaved accesses, so keep previously seen lines while still
+            // proving cold unreferenced lines as AlwaysMiss.
+            set.insert(line, 0);
+        }
+        may_hit
+    }
+
+    #[cfg(test)]
+    pub(crate) fn access(&mut self, line: u64, geometry: CacheGeometry, allocate: bool) -> bool {
+        self.access_lru(line, geometry, allocate)
+    }
+
     pub(crate) fn apply_callee_eviction(&mut self, eviction: &CalleeEvictionSummary, ways: usize) {
         if eviction.full_invalidation {
             self.top = true;
@@ -250,6 +326,23 @@ pub(crate) struct AbstractCacheBlockResult {
     pub(crate) misses_min: u32,
     pub(crate) misses_max: u32,
     pub(crate) hits_by_line: BTreeMap<u64, (u32, u32)>,
+}
+
+/// Expands loop persistence regions into a `(block, line_address)` lookup set.
+#[must_use]
+pub(crate) fn persistent_block_lines(
+    persistence: &PersistenceAnalysis,
+) -> BTreeSet<(NodeIndex, u64)> {
+    persistence
+        .regions
+        .iter()
+        .flat_map(|region| {
+            region
+                .blocks
+                .iter()
+                .flat_map(move |&block| region.lines.iter().map(move |&line| (block, line)))
+        })
+        .collect()
 }
 
 /// Builds per-function `I-Cache` callee eviction summaries across `program.calls`.
@@ -480,20 +573,124 @@ impl AbstractDomainState {
             may: self.may.join(&other.may),
         }
     }
+
+    fn access(
+        &mut self,
+        line: u64,
+        geometry: CacheGeometry,
+        allocate: bool,
+        replacement: CacheReplacement,
+    ) -> (bool, bool) {
+        match replacement {
+            CacheReplacement::Lru => (
+                self.must
+                    .access_lru_with_limit(line, geometry, allocate, geometry.ways),
+                self.may.access_lru(line, geometry, allocate),
+            ),
+            CacheReplacement::Plru => {
+                let eff = effective_must_ways(geometry.ways, CacheReplacement::Plru);
+                (
+                    self.must
+                        .access_lru_with_limit(line, geometry, allocate, eff),
+                    self.may.access_plru(line, geometry, allocate),
+                )
+            }
+            CacheReplacement::Fifo => self.access_fifo(line, geometry, allocate),
+        }
+    }
+
+    fn access_fifo(&mut self, line: u64, geometry: CacheGeometry, allocate: bool) -> (bool, bool) {
+        if geometry.ways == 0 || self.must.sets.is_empty() {
+            return (false, self.may.top);
+        }
+        let set_idx = usize::try_from(line % geometry.sets.max(1)).unwrap_or(0);
+        let Some(must_set) = self.must.sets.get_mut(set_idx) else {
+            return (false, self.may.top);
+        };
+        let must_hit = must_set.contains_key(&line);
+        let may_hit = self.may.top
+            || self
+                .may
+                .sets
+                .get(set_idx)
+                .is_some_and(|set| set.contains_key(&line));
+        if must_hit {
+            // Guaranteed hit never mutates a FIFO queue.
+            return (true, true);
+        }
+        if !allocate {
+            // Non-allocating write on potential miss does not enqueue into FIFO.
+            return (false, may_hit);
+        }
+
+        // Advance all existing Must lines conservatively by 1 slot on a potential miss.
+        let mut next_must = BTreeMap::new();
+        for (&existing, &age) in must_set.iter() {
+            if existing == line {
+                continue;
+            }
+            let new_age = age + 1;
+            if new_age < geometry.ways {
+                next_must.insert(existing, new_age);
+            }
+        }
+        if may_hit {
+            // Uncertain hit-or-miss: on a hit `line` could remain as old as `ways - 1`.
+            next_must.insert(line, geometry.ways - 1);
+            *must_set = next_must;
+            if !self.may.top
+                && let Some(may_set) = self.may.sets.get_mut(set_idx)
+            {
+                // Hit branch leaves min-ages unchanged; miss branch can bring `line` in at 0.
+                may_set.insert(line, 0);
+            }
+        } else {
+            // Guaranteed miss: both Must and May enqueue `line` at 0 and shift others by +1.
+            next_must.insert(line, 0);
+            *must_set = next_must;
+            if !self.may.top
+                && let Some(may_set) = self.may.sets.get_mut(set_idx)
+            {
+                let mut next_may = BTreeMap::new();
+                for (&existing, &age) in may_set.iter() {
+                    let new_age = age + 1;
+                    if new_age < geometry.ways {
+                        next_may.insert(existing, new_age);
+                    }
+                }
+                next_may.insert(line, 0);
+                *may_set = next_may;
+            }
+        }
+        (false, may_hit)
+    }
+
+    fn apply_callee_eviction(
+        &mut self,
+        eviction: &CalleeEvictionSummary,
+        ways: usize,
+        replacement: CacheReplacement,
+    ) {
+        self.must.apply_callee_eviction(eviction, ways, replacement);
+        self.may.apply_callee_eviction(eviction, ways);
+    }
 }
 
 fn access_allocates(kind: CacheAccessKind, write_allocate: bool) -> bool {
     kind != CacheAccessKind::Write || write_allocate
 }
 
-/// Runs Must/May/Persistence abstract LRU cache analysis over `cfg` using
-/// interprocedural callee eviction summaries.
+/// Runs Must/May/Persistence abstract cache analysis (`lru`, `plru`, or `fifo`)
+/// over `cfg` using interprocedural callee eviction summaries.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(crate) fn analyze_function_abstract(
     cfg: &FunctionCfg,
     accesses: &BTreeMap<NodeIndex, Vec<CacheAccess>>,
     geometry: CacheGeometry,
     write_allocate: bool,
     invalidate_on_call: bool,
+    is_data: bool,
+    replacement: CacheReplacement,
     callee_summaries: &BTreeMap<FunctionId, CalleeEvictionSummary>,
 ) -> (
     BTreeMap<NodeIndex, AbstractCacheBlockResult>,
@@ -526,8 +723,7 @@ pub(crate) fn analyze_function_abstract(
         let block_accesses = accesses.get(&node).map_or(&[][..], Vec::as_slice);
         for access in block_accesses {
             let allocate = access_allocates(access.kind, write_allocate);
-            let _ = exit_state.must.access(access.line, geometry, allocate);
-            let _ = exit_state.may.access(access.line, geometry, allocate);
+            let _ = exit_state.access(access.line, geometry, allocate, replacement);
         }
 
         for edge in cfg.graph.edges_directed(node, Direction::Outgoing) {
@@ -541,8 +737,7 @@ pub(crate) fn analyze_function_abstract(
                     sets,
                     geometry.ways,
                 );
-                next.must.apply_callee_eviction(&eviction, geometry.ways);
-                next.may.apply_callee_eviction(&eviction, geometry.ways);
+                next.apply_callee_eviction(&eviction, geometry.ways, replacement);
             }
 
             let changed = match entry_states.get(&target) {
@@ -575,8 +770,7 @@ pub(crate) fn analyze_function_abstract(
         let mut res = AbstractCacheBlockResult::default();
         for access in block_accesses {
             let allocate = access_allocates(access.kind, write_allocate);
-            let must_hit = state.must.access(access.line, geometry, allocate);
-            let may_hit = state.may.access(access.line, geometry, allocate);
+            let (must_hit, may_hit) = state.access(access.line, geometry, allocate, replacement);
             let counts = res.hits_by_line.entry(access.line).or_insert((0, 0));
             if must_hit {
                 counts.0 = counts.0.saturating_add(1);
@@ -598,22 +792,28 @@ pub(crate) fn analyze_function_abstract(
         geometry,
         write_allocate,
         invalidate_on_call,
+        is_data,
+        replacement,
         callee_summaries,
     );
     (block_results, persistence)
 }
 
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn analyze_abstract_loop_persistence(
     cfg: &FunctionCfg,
     accesses: &BTreeMap<NodeIndex, Vec<CacheAccess>>,
     geometry: CacheGeometry,
     write_allocate: bool,
     invalidate_on_call: bool,
+    is_data: bool,
+    replacement: CacheReplacement,
     callee_summaries: &BTreeMap<FunctionId, CalleeEvictionSummary>,
 ) -> PersistenceAnalysis {
     let graph_analysis = crate::cfg_graph::analyze(cfg);
     let mut persistence = PersistenceAnalysis::default();
     let sets = usize::try_from(geometry.sets.max(1)).unwrap_or(1);
+    let eff_ways = effective_must_ways(geometry.ways, replacement);
 
     for loop_info in &graph_analysis.loops {
         let Some(&header_node) = cfg
@@ -637,8 +837,28 @@ fn analyze_abstract_loop_persistence(
             .collect();
         let node_set: BTreeSet<NodeIndex> = loop_nodes.iter().copied().collect();
 
+        // Multi-entry loops cannot bound misses by header entries alone.
+        if cfg.graph.edge_references().any(|edge| {
+            let source_in = node_set.contains(&edge.source());
+            let target_in = node_set.contains(&edge.target());
+            target_in && !source_in && edge.target() != header_node
+        }) {
+            continue;
+        }
+        if is_data
+            && loop_nodes.iter().any(|node| {
+                cfg.graph[*node]
+                    .instructions
+                    .iter()
+                    .any(|insn| insn.memory_accesses.iter().any(|acc| acc.address.is_none()))
+            })
+        {
+            continue;
+        }
+
         let mut set_lines: Vec<BTreeSet<u64>> = vec![BTreeSet::new(); sets];
         let mut loop_alloc_lines: BTreeMap<usize, BTreeSet<u64>> = BTreeMap::new();
+        let mut non_alloc_written_lines: BTreeSet<u64> = BTreeSet::new();
         let mut full_invalidation = false;
 
         for &node in &loop_nodes {
@@ -653,6 +873,8 @@ fn analyze_abstract_loop_persistence(
                             .entry(set_idx)
                             .or_default()
                             .insert(access.line);
+                    } else if access.kind == CacheAccessKind::Write {
+                        non_alloc_written_lines.insert(access.line);
                     }
                 }
             }
@@ -692,11 +914,13 @@ fn analyze_abstract_loop_persistence(
 
         let mut persistent = BTreeSet::new();
         for (set_idx, total_lines) in set_lines.iter().enumerate() {
-            if total_lines.len() <= geometry.ways
+            if total_lines.len() <= eff_ways
                 && let Some(alloc_lines) = loop_alloc_lines.get(&set_idx)
             {
                 for &line in alloc_lines {
-                    persistent.insert(geometry.line_address(line));
+                    if !non_alloc_written_lines.contains(&line) {
+                        persistent.insert(geometry.line_address(line));
+                    }
                 }
             }
         }
@@ -720,8 +944,10 @@ mod tests {
     use cfgtime_schema::{CostRange, FunctionId, FunctionKind, Language};
 
     use super::{
-        MayCacheState, MustCacheState, analyze_function_abstract, build_icache_callee_summaries,
+        AbstractDomainState, MayCacheState, MustCacheState, analyze_function_abstract,
+        build_icache_callee_summaries, effective_must_ways,
     };
+    use crate::board_profile::CacheReplacement;
     use crate::cache_state::{CacheAccess, CacheAccessKind, CacheGeometry};
     use crate::cfg::{
         CfgBlockDraft, CfgCallEdge, CfgCallSite, CfgEdgeDraft, CfgEdgeKind, CfgInstruction,
@@ -926,11 +1152,200 @@ mod tests {
                 )
             })
             .collect();
-        let (results, persistence) =
-            analyze_function_abstract(&loop_cfg, &accesses, geom, true, true, &summaries);
+        let (results, persistence) = analyze_function_abstract(
+            &loop_cfg,
+            &accesses,
+            geom,
+            true,
+            true,
+            false,
+            CacheReplacement::Lru,
+            &summaries,
+        );
         // Set-0 line 0x80 survives helper's call return and becomes a Must-hit on block 0x1004!
         assert_eq!(results[&loop_cfg.blocks_by_address[&0x1004]].misses_max, 0);
         // And the loop containing the call is still proven persistent in set 0!
         assert_eq!(persistence.loops_persistent, 1);
+    }
+
+    #[test]
+    fn fifo_must_and_may_do_not_refresh_age_on_hit() {
+        let geom = CacheGeometry {
+            line_bytes: 32,
+            sets: 1,
+            ways: 2,
+        };
+        let mut st = AbstractDomainState::cold(1);
+        // Cold miss inserts line 0 at age 0, then line 1 shifts line 0 to age 1.
+        assert_eq!(
+            st.access(0, geom, true, CacheReplacement::Fifo),
+            (false, false)
+        );
+        assert_eq!(
+            st.access(1, geom, true, CacheReplacement::Fifo),
+            (false, false)
+        );
+        // Guaranteed hit on line 0 must NOT reset its FIFO queue age to 0!
+        assert_eq!(
+            st.access(0, geom, true, CacheReplacement::Fifo),
+            (true, true)
+        );
+        // Cold miss on line 2 therefore evicts line 0 (FIFO), while line 1 remains hit.
+        assert_eq!(
+            st.access(2, geom, true, CacheReplacement::Fifo),
+            (false, false)
+        );
+        assert_eq!(
+            st.access(0, geom, true, CacheReplacement::Fifo),
+            (false, false)
+        );
+
+        // Uncertain hit-or-miss in FIFO keeps May intact while bounding Must age at `ways - 1`.
+        let mut b1 = AbstractDomainState::cold(1);
+        assert_eq!(
+            b1.access(10, geom, true, CacheReplacement::Fifo),
+            (false, false)
+        );
+        let mut b2 = AbstractDomainState::cold(1);
+        assert_eq!(
+            b2.access(11, geom, true, CacheReplacement::Fifo),
+            (false, false)
+        );
+        let mut joined = b1.join(&b2);
+        // Line 10 is May-hit (not Must-hit); accessing it cannot remain Must-hit after a miss on 12.
+        assert_eq!(
+            joined.access(10, geom, true, CacheReplacement::Fifo),
+            (false, true)
+        );
+        assert_eq!(
+            joined.access(12, geom, true, CacheReplacement::Fifo),
+            (false, false)
+        );
+        let (must_after_12, may_after_12) = joined.access(10, geom, true, CacheReplacement::Fifo);
+        assert!(!must_after_12);
+        assert!(may_after_12);
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn tree_plru_eviction_bound_limits_must_and_loop_persistence() {
+        let geom = CacheGeometry {
+            line_bytes: 32,
+            sets: 1,
+            ways: 4,
+        };
+        assert_eq!(effective_must_ways(4, CacheReplacement::Plru), 3);
+        let mut plru = AbstractDomainState::cold(1);
+        assert_eq!(
+            plru.access(0, geom, true, CacheReplacement::Plru),
+            (false, false)
+        );
+        assert_eq!(
+            plru.access(1, geom, true, CacheReplacement::Plru),
+            (false, false)
+        );
+        assert_eq!(
+            plru.access(2, geom, true, CacheReplacement::Plru),
+            (false, false)
+        );
+        // Still within log2(4)+1 = 3 distinct lines: Must-hit!
+        assert_eq!(
+            plru.access(0, geom, true, CacheReplacement::Plru),
+            (true, true)
+        );
+        // After 3 newer distinct lines (`3, 2, 1`), `0` is evicted from Must while remaining in May.
+        assert_eq!(
+            plru.access(3, geom, true, CacheReplacement::Plru),
+            (false, false)
+        );
+        assert_eq!(
+            plru.access(2, geom, true, CacheReplacement::Plru),
+            (true, true)
+        );
+        assert_eq!(
+            plru.access(1, geom, true, CacheReplacement::Plru),
+            (false, true)
+        );
+        let (must_0, may_0) = plru.access(0, geom, true, CacheReplacement::Plru);
+        assert!(!must_0);
+        assert!(may_0);
+
+        let loop_cfg = FunctionCfg::build(
+            vec![CfgBlockDraft {
+                address: 0x2000,
+                size: 4,
+                instructions: vec![test_insn(0x2000, "j", false, true, false, Some(0x2000))],
+                calls: Vec::new(),
+                cycles: Some(CostRange::exact(1.0)),
+                terminator: CfgTerminator::Jump,
+            }],
+            vec![CfgEdgeDraft {
+                from: 0x2000,
+                to: 0x2000,
+                kind: CfgEdgeKind::Jump,
+                site: 0x2000,
+                conditional: false,
+            }],
+            Some(0x2000),
+        );
+        let node = loop_cfg.blocks_by_address[&0x2000];
+        let empty = BTreeMap::new();
+
+        let make_accesses = |count: u64| -> BTreeMap<_, _> {
+            let list = (0..count)
+                .map(|line| CacheAccess {
+                    line,
+                    kind: CacheAccessKind::Read,
+                })
+                .collect();
+            BTreeMap::from([(node, list)])
+        };
+        let acc3 = make_accesses(3);
+        let acc4 = make_accesses(4);
+
+        let (_, plru3) = analyze_function_abstract(
+            &loop_cfg,
+            &acc3,
+            geom,
+            true,
+            true,
+            true,
+            CacheReplacement::Plru,
+            &empty,
+        );
+        let (_, plru4) = analyze_function_abstract(
+            &loop_cfg,
+            &acc4,
+            geom,
+            true,
+            true,
+            true,
+            CacheReplacement::Plru,
+            &empty,
+        );
+        let (_, lru4) = analyze_function_abstract(
+            &loop_cfg,
+            &acc4,
+            geom,
+            true,
+            true,
+            true,
+            CacheReplacement::Lru,
+            &empty,
+        );
+        let (_, fifo4) = analyze_function_abstract(
+            &loop_cfg,
+            &acc4,
+            geom,
+            true,
+            true,
+            true,
+            CacheReplacement::Fifo,
+            &empty,
+        );
+        assert_eq!(plru3.loops_persistent, 1);
+        assert_eq!(plru4.loops_persistent, 0);
+        assert_eq!(lru4.loops_persistent, 1);
+        assert_eq!(fifo4.loops_persistent, 1);
     }
 }

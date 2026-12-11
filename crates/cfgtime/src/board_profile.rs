@@ -818,7 +818,6 @@ impl InstructionCacheProfile {
         self.ways
     }
 
-    #[allow(dead_code)]
     pub(crate) fn replacement(&self) -> CacheReplacement {
         self.replacement
     }
@@ -883,7 +882,6 @@ impl DataCacheProfile {
         self.ways
     }
 
-    #[allow(dead_code)]
     pub(crate) fn replacement(&self) -> CacheReplacement {
         self.replacement
     }

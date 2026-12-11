@@ -76,6 +76,7 @@ fn applies_instruction_cache_penalties() {
                 matches!(
                     line.classification,
                     cfg::CfgCacheLineClass::AlwaysHit
+                        | cfg::CfgCacheLineClass::FirstMiss
                         | cfg::CfgCacheLineClass::AlwaysMiss
                         | cfg::CfgCacheLineClass::MayHit
                 )

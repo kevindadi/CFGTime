@@ -691,6 +691,8 @@ pub struct CfgMemoryAccess {
 pub enum CfgCacheLineClass {
     /// Every modeled entry state hits this line on every access.
     AlwaysHit,
+    /// The line may miss on first entry to a loop, then remains resident for subsequent iterations.
+    FirstMiss,
     /// No modeled entry state hits this line.
     AlwaysMiss,
     /// The line hits in some states and misses in others.

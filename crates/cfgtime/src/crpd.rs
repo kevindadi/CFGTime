@@ -291,6 +291,13 @@ fn reachable_functions(
     visited
 }
 
+fn is_reused_cache_class(class: CfgCacheLineClass) -> bool {
+    matches!(
+        class,
+        CfgCacheLineClass::AlwaysHit | CfgCacheLineClass::FirstMiss | CfgCacheLineClass::MayHit
+    )
+}
+
 fn collect_root_footprint(
     reachable: &BTreeSet<FunctionId>,
     functions: &BTreeMap<&FunctionId, &CfgFunction>,
@@ -328,10 +335,7 @@ fn collect_root_footprint(
                 }
                 if let Some(block_ic) = &block.cache {
                     for line in &block_ic.lines {
-                        if matches!(
-                            line.classification,
-                            CfgCacheLineClass::AlwaysHit | CfgCacheLineClass::MayHit
-                        ) {
+                        if is_reused_cache_class(line.classification) {
                             ic_reused_lines.insert(ic.geometry.line_of(line.line.get()));
                         }
                     }
@@ -353,10 +357,7 @@ fn collect_root_footprint(
                         .dcache_unresolved_accesses
                         .saturating_add(block_dc.unresolved_memory_accesses);
                     for line in &block_dc.lines {
-                        if matches!(
-                            line.classification,
-                            CfgCacheLineClass::AlwaysHit | CfgCacheLineClass::MayHit
-                        ) {
+                        if is_reused_cache_class(line.classification) {
                             dc_reused_lines.insert(dc.geometry.line_of(line.line.get()));
                         }
                     }

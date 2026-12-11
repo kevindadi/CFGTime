@@ -916,6 +916,7 @@ fn state_partition_solution_with_facts(
     )
     .expect("loops");
     let models = build_cache_ipet_models(program, &function.cfg, &reachable);
+    let persistence = super::CachePersistenceModels::default();
     let stalls = pipeline_edge_stalls(program, &function.cfg);
     solve_function_with_state_products(
         &function.cfg,
@@ -927,6 +928,7 @@ fn state_partition_solution_with_facts(
         FactScope::Insensitive,
         &loops,
         &models,
+        &persistence,
         None,
         &stalls,
         None,

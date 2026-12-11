@@ -21,7 +21,7 @@ use petgraph::visit::EdgeRef;
 use cfgtime_schema::{Addr, CostRange, FunctionId};
 
 use crate::board_profile::{
-    CacheAnalysisMode, DataCacheProfile, MemoryRegion, is_address_cacheable,
+    CacheAnalysisMode, CacheReplacement, DataCacheProfile, MemoryRegion, is_address_cacheable,
 };
 use crate::cache_ai::{self, CalleeEvictionSummary};
 use crate::cache_persistence;
@@ -37,6 +37,7 @@ struct CacheModel {
     sets: u64,
     ways: usize,
     line_bytes: u64,
+    replacement: CacheReplacement,
     miss_penalty: u32,
     write_allocate: bool,
     invalidate_on_call: bool,
@@ -49,6 +50,7 @@ impl CacheModel {
             sets: profile.sets(),
             ways: usize::try_from(profile.ways()).unwrap_or(usize::MAX),
             line_bytes: u64::from(profile.line_bytes()),
+            replacement: profile.replacement(),
             miss_penalty: profile.miss_penalty(),
             write_allocate: profile.write_allocate(),
             invalidate_on_call: profile.invalidate_on_call(),
@@ -324,8 +326,11 @@ fn analyze_function_abstract_mode(
         geometry,
         model.write_allocate,
         model.invalidate_on_call,
+        true,
+        model.replacement,
         callee_summaries,
     );
+    let persistent_block_lines = cache_ai::persistent_block_lines(&persistence);
     let mut summary = FunctionResult::empty();
     for node in nodes {
         let Some(abs_res) = block_results.get(&node) else {
@@ -340,13 +345,16 @@ fn analyze_function_abstract_mode(
             .map(|(line, accesses)| {
                 let (hits_min, hits_max) =
                     abs_res.hits_by_line.get(line).copied().unwrap_or((0, 0));
+                let line_addr = model.line_address(*line);
                 CfgBlockDataCacheLine {
-                    line: Addr::new(model.line_address(*line)),
+                    line: Addr::new(line_addr),
                     accesses: *accesses,
                     reads: read_counts.get(line).copied().unwrap_or(0),
                     writes: write_counts.get(line).copied().unwrap_or(0),
                     classification: if hits_min == *accesses {
                         CfgCacheLineClass::AlwaysHit
+                    } else if persistent_block_lines.contains(&(node, line_addr)) {
+                        CfgCacheLineClass::FirstMiss
                     } else if hits_max == 0 {
                         CfgCacheLineClass::AlwaysMiss
                     } else {

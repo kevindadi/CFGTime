@@ -17,7 +17,7 @@ use petgraph::visit::EdgeRef;
 
 use cfgtime_schema::{Addr, CostRange};
 
-use crate::board_profile::{CacheAnalysisMode, InstructionCacheProfile};
+use crate::board_profile::{CacheAnalysisMode, CacheReplacement, InstructionCacheProfile};
 use crate::cache_ai::{self, CalleeEvictionSummary};
 use crate::cache_persistence;
 use crate::cfg::{
@@ -33,6 +33,7 @@ struct CacheModel {
     sets: u64,
     ways: usize,
     line_bytes: u64,
+    replacement: CacheReplacement,
     miss_penalty: u32,
     invalidate_on_call: bool,
     max_states: usize,
@@ -44,6 +45,7 @@ impl CacheModel {
             sets: profile.sets(),
             ways: usize::try_from(profile.ways()).unwrap_or(usize::MAX),
             line_bytes: u64::from(profile.line_bytes()),
+            replacement: profile.replacement(),
             miss_penalty: profile.miss_penalty(),
             invalidate_on_call: profile.invalidate_on_call(),
             max_states: profile.max_states(),
@@ -185,8 +187,11 @@ fn analyze_function_abstract_mode(
         geometry,
         true,
         model.invalidate_on_call,
+        false,
+        model.replacement,
         callee_summaries,
     );
+    let persistent_block_lines = cache_ai::persistent_block_lines(&persistence);
     let mut block_count = 0_u32;
     for node in nodes {
         let Some(abs_res) = block_results.get(&node) else {
@@ -204,19 +209,19 @@ fn analyze_function_abstract_mode(
             .map(|(line, line_accesses)| {
                 let (hits_min, hits_max) =
                     abs_res.hits_by_line.get(line).copied().unwrap_or((0, 0));
-                let (first_address, size, instructions) = line_block_span(
-                    &cfg.graph[node],
-                    model.line_address(*line),
-                    model.line_bytes,
-                );
+                let line_addr = model.line_address(*line);
+                let (first_address, size, instructions) =
+                    line_block_span(&cfg.graph[node], line_addr, model.line_bytes);
                 CfgBlockCacheLine {
-                    line: Addr::new(model.line_address(*line)),
+                    line: Addr::new(line_addr),
                     first_address,
                     size,
                     instructions,
                     accesses: *line_accesses,
                     classification: if hits_min == *line_accesses {
                         crate::cfg::CfgCacheLineClass::AlwaysHit
+                    } else if persistent_block_lines.contains(&(node, line_addr)) {
+                        crate::cfg::CfgCacheLineClass::FirstMiss
                     } else if hits_max == 0 {
                         crate::cfg::CfgCacheLineClass::AlwaysMiss
                     } else {

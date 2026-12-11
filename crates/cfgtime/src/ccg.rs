@@ -83,7 +83,12 @@ pub(crate) fn build(
     reachable: &BTreeSet<NodeIndex>,
 ) -> Option<CcgModel> {
     let info = program.cache.as_ref()?;
-    if !info.invalidate_on_call || info.sets == 0 || info.line_bytes == 0 {
+    if !info.invalidate_on_call
+        || info.model.ends_with("-abstract")
+        || !info.model.contains("lru")
+        || info.sets == 0
+        || info.line_bytes == 0
+    {
         return None;
     }
     let graph = crate::cfg_graph::analyze(cfg);
