@@ -13,7 +13,10 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use cfgtime_schema::{BlockId, Confidence, FunctionId, LockKind, LockOperation};
+use cfgtime_schema::{
+    Addr, BlockId, Confidence, FunctionId, LockEvent, LockEventId, LockKind, LockOperation,
+    RuntimeId,
+};
 use good_lp::{
     Expression, ProblemVariables, Solution, SolutionStatus, SolverModel, Variable, constraint,
 };
@@ -24,6 +27,7 @@ use crate::cfg::{
     CfgCallSite, CfgFunction, CfgFunctionWcet, CfgLockEvent, CfgWcetStatus, FunctionCfg, ProgramCfg,
 };
 use crate::cfg_graph::{self, CfgGraphAnalysis};
+use crate::loader::ArchKind;
 use crate::wcet::{frequency_hz, time_ns};
 
 const MAX_SEGMENT_LP_VARS: usize = 50_000;
@@ -325,6 +329,235 @@ fn placeholder_segments(locks: &[LockResourceSpec], _caveats: &[String]) -> Vec<
     out
 }
 
+/// Detects paired hardware interrupt-disable/enable instructions across
+/// RISC-V (`csrrc`/`csrrs` on `mstatus`/`sstatus`), `AArch64` (`msr daifset`/`daifclr`/`daif`),
+/// and `x86-64` (`cli`/`sti`), emitting `LockEvent`s for functions that are not already
+/// annotated by `rust-critical-section`.
+#[must_use]
+pub(crate) fn collect_hw_interrupt_lock_events(
+    program: &ProgramCfg,
+    arch: ArchKind,
+    existing_locks: &[LockEvent],
+) -> Vec<LockEvent> {
+    let functions_with_cs: BTreeSet<FunctionId> = existing_locks
+        .iter()
+        .filter(|lock| {
+            lock.runtime.as_str() == "rust-critical-section"
+                || lock.api.contains("critical_section")
+        })
+        .map(|lock| lock.function.clone())
+        .collect();
+
+    let mut out = Vec::new();
+    let mut used_ids = BTreeSet::new();
+    for func in &program.functions {
+        if functions_with_cs.contains(&func.id) || func.cfg.blocks_by_address.is_empty() {
+            continue;
+        }
+        let mut by_mech: BTreeMap<HwIrqMechanism, Vec<(u64, LockOperation, &'static str)>> =
+            BTreeMap::new();
+        for &node in func.cfg.blocks_by_address.values() {
+            for insn in &func.cfg.graph[node].instructions {
+                if let Some((mech, op, api)) =
+                    classify_hw_interrupt_insn(arch, &insn.mnemonic, &insn.operands)
+                {
+                    by_mech
+                        .entry(mech)
+                        .or_default()
+                        .push((insn.address, op, api));
+                }
+            }
+        }
+        for (_, mut items) in by_mech {
+            let has_acq = items
+                .iter()
+                .any(|(_, op, _)| matches!(op, LockOperation::Acquire | LockOperation::TryAcquire));
+            let has_rel = items
+                .iter()
+                .any(|(_, op, _)| matches!(op, LockOperation::Release));
+            if !has_acq || !has_rel {
+                continue;
+            }
+            items.sort_by_key(|(addr, _, _)| *addr);
+            for (site, op, api) in items {
+                let op_str = match op {
+                    LockOperation::Acquire => "acquire",
+                    LockOperation::TryAcquire => "try-acquire",
+                    LockOperation::Release => "release",
+                };
+                let base = format!("lock:0x{site:x}:{op_str}:{api}");
+                let mut id = base.clone();
+                let mut suffix = 1_u32;
+                while !used_ids.insert(id.clone()) {
+                    suffix = suffix.saturating_add(1);
+                    id = format!("{base}:{suffix}");
+                }
+                out.push(LockEvent {
+                    id: LockEventId::new(id),
+                    function: func.id.clone(),
+                    context: None,
+                    site: Addr::new(site),
+                    extent: None,
+                    call_site: None,
+                    runtime: RuntimeId::new("hw-interrupt-mask"),
+                    api: api.to_owned(),
+                    lock_kind: LockKind::Mutex,
+                    operation: op,
+                    inlined: false,
+                    inline_depth: None,
+                    confidence: Confidence::High,
+                });
+            }
+        }
+    }
+    out
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum HwIrqMechanism {
+    RiscvMstatus,
+    RiscvSstatus,
+    Aarch64Daif,
+    X86InterruptFlag,
+}
+
+fn parse_u64_imm(tok: &str) -> Option<u64> {
+    let trimmed = tok.trim().trim_start_matches('#');
+    if let Some(hex) = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+    {
+        u64::from_str_radix(hex, 16).ok()
+    } else {
+        trimmed.parse::<u64>().ok()
+    }
+}
+
+fn classify_hw_interrupt_insn(
+    arch: ArchKind,
+    mnemonic: &str,
+    operands: &str,
+) -> Option<(HwIrqMechanism, LockOperation, &'static str)> {
+    let lower_m = mnemonic.trim().to_ascii_lowercase();
+    let lower_ops = operands.to_ascii_lowercase();
+    let tokens: Vec<&str> = lower_ops
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    match arch {
+        ArchKind::Riscv32 | ArchKind::Riscv64 => classify_riscv_irq_insn(&lower_m, &tokens),
+        ArchKind::Aarch64 => classify_aarch64_irq_insn(&lower_m, &tokens),
+        ArchKind::X86_64 => match lower_m.as_str() {
+            "cli" => Some((
+                HwIrqMechanism::X86InterruptFlag,
+                LockOperation::Acquire,
+                "x86_64::cli",
+            )),
+            "sti" => Some((
+                HwIrqMechanism::X86InterruptFlag,
+                LockOperation::Release,
+                "x86_64::sti",
+            )),
+            _ => None,
+        },
+    }
+}
+
+fn classify_riscv_irq_insn(
+    mnemonic: &str,
+    tokens: &[&str],
+) -> Option<(HwIrqMechanism, LockOperation, &'static str)> {
+    if mnemonic == "csrr" {
+        return None;
+    }
+    let (mech, csr_is_m) = if tokens.iter().any(|t| matches!(*t, "mstatus" | "0x300")) {
+        (HwIrqMechanism::RiscvMstatus, true)
+    } else if tokens.iter().any(|t| matches!(*t, "sstatus" | "0x100")) {
+        (HwIrqMechanism::RiscvSstatus, false)
+    } else {
+        return None;
+    };
+    let src = tokens.last().copied().unwrap_or("");
+    let is_zero_src = matches!(src, "zero" | "x0");
+    match mnemonic {
+        "csrrc" | "csrc" if !is_zero_src => Some((
+            mech,
+            LockOperation::Acquire,
+            if csr_is_m {
+                "riscv::csrrc(mstatus)"
+            } else {
+                "riscv::csrrc(sstatus)"
+            },
+        )),
+        "csrrci" | "csrci" if parse_u64_imm(src).is_some_and(|v| (v & 0xa) != 0) => Some((
+            mech,
+            LockOperation::Acquire,
+            if csr_is_m {
+                "riscv::csrrc(mstatus)"
+            } else {
+                "riscv::csrrc(sstatus)"
+            },
+        )),
+        "csrrs" | "csrs" if !is_zero_src => Some((
+            mech,
+            LockOperation::Release,
+            if csr_is_m {
+                "riscv::csrrs(mstatus)"
+            } else {
+                "riscv::csrrs(sstatus)"
+            },
+        )),
+        "csrrsi" | "csrsi" if parse_u64_imm(src).is_some_and(|v| (v & 0xa) != 0) => Some((
+            mech,
+            LockOperation::Release,
+            if csr_is_m {
+                "riscv::csrrs(mstatus)"
+            } else {
+                "riscv::csrrs(sstatus)"
+            },
+        )),
+        "csrrw" | "csrw" if !is_zero_src => Some((
+            mech,
+            LockOperation::Release,
+            if csr_is_m {
+                "riscv::csrrw(mstatus)"
+            } else {
+                "riscv::csrrw(sstatus)"
+            },
+        )),
+        _ => None,
+    }
+}
+
+fn classify_aarch64_irq_insn(
+    mnemonic: &str,
+    tokens: &[&str],
+) -> Option<(HwIrqMechanism, LockOperation, &'static str)> {
+    if mnemonic != "msr" || tokens.len() < 2 {
+        return None;
+    }
+    match tokens[0] {
+        "daifset" if parse_u64_imm(tokens[1]).is_some_and(|v| (v & 0x3) != 0) => Some((
+            HwIrqMechanism::Aarch64Daif,
+            LockOperation::Acquire,
+            "aarch64::msr(daifset)",
+        )),
+        "daifclr" if parse_u64_imm(tokens[1]).is_some_and(|v| (v & 0x3) != 0) => Some((
+            HwIrqMechanism::Aarch64Daif,
+            LockOperation::Release,
+            "aarch64::msr(daifclr)",
+        )),
+        "daif" if !matches!(tokens[1], "xzr" | "wzr") => Some((
+            HwIrqMechanism::Aarch64Daif,
+            LockOperation::Release,
+            "aarch64::msr(daif)",
+        )),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct LockPoint {
     node: NodeIndex,
@@ -340,7 +573,10 @@ struct PairedLockSpan {
 }
 
 fn classify_lock_kind(event: &CfgLockEvent) -> LockSpanKind {
-    if event.runtime.as_str() == "rust-critical-section" || event.api.contains("critical_section") {
+    if event.runtime.as_str() == "rust-critical-section"
+        || event.runtime.as_str() == "hw-interrupt-mask"
+        || event.api.contains("critical_section")
+    {
         LockSpanKind::CriticalSection
     } else if event.lock_kind == LockKind::SpinLock
         || event.runtime.as_str() == "rust-spin"
@@ -1085,16 +1321,19 @@ fn backward_to(
 #[cfg(test)]
 mod tests {
     use cfgtime_schema::{
-        Addr, Confidence, CostRange, FunctionId, FunctionKind, Language, LockKind, LockOperation,
-        RuntimeId,
+        Addr, Confidence, CostRange, FunctionId, FunctionKind, Language, LockEvent, LockEventId,
+        LockKind, LockOperation, RuntimeId,
     };
 
-    use super::{LockSpanKind, SegmentKind, slice_function_by_locks};
+    use super::{
+        LockSpanKind, SegmentKind, collect_hw_interrupt_lock_events, slice_function_by_locks,
+    };
     use crate::cfg::{
         CfgBlockDraft, CfgEdgeDraft, CfgEdgeKind, CfgFlowFactsInfo, CfgFunction, CfgFunctionWcet,
         CfgInstruction, CfgLockEvent, CfgLoopBoundInfo, CfgTerminator, CfgWcetInfo, CfgWcetStatus,
         FunctionCfg, ProgramCfg,
     };
+    use crate::loader::ArchKind;
 
     fn insn(address: u64, terminator: CfgTerminator, cycles: f64) -> CfgInstruction {
         CfgInstruction {
@@ -1387,5 +1626,131 @@ mod tests {
         assert_eq!(profile.segments[1].preemptible, None);
         assert_eq!(profile.segments[3].wcet_cycles, Some(6.0));
         assert_eq!(profile.segments[3].preemptible, Some(false));
+    }
+
+    fn hw_insn(address: u64, mnemonic: &str, operands: &str, cycles: f64) -> CfgInstruction {
+        CfgInstruction {
+            address,
+            size: 4,
+            bytes: vec![0; 4],
+            mnemonic: mnemonic.to_owned(),
+            operands: operands.to_owned(),
+            text: format!("{mnemonic} {operands}"),
+            is_call: false,
+            is_jump: false,
+            is_return: false,
+            is_conditional: false,
+            direct_target: None,
+            indirect: None,
+            memory_accesses: Vec::new(),
+            cycles: Some(CostRange::exact(cycles)),
+            source: None,
+        }
+    }
+
+    #[test]
+    fn collects_and_slices_paired_hw_interrupt_disable_enable_instructions() {
+        // RISC-V paired csrrci/csrrsi (with csrr & csrrs zero ignored) -> 3 segments.
+        let mut rv_prog = make_program(
+            vec![CfgBlockDraft {
+                address: 0x1000,
+                size: 20,
+                instructions: vec![
+                    hw_insn(0x1000, "csrr", "t0, mstatus", 1.0),
+                    hw_insn(0x1004, "csrrci", "t0, mstatus, 8", 2.0),
+                    hw_insn(0x1008, "addi", "a0, a0, 1", 5.0),
+                    hw_insn(0x100c, "csrrs", "t1, mstatus, zero", 1.0),
+                    hw_insn(0x1010, "csrrsi", "zero, mstatus, 8", 2.0),
+                    insn(0x1014, CfgTerminator::Return, 3.0),
+                ],
+                calls: Vec::new(),
+                cycles: Some(CostRange::exact(14.0)),
+                terminator: CfgTerminator::Return,
+            }],
+            Vec::new(),
+            Vec::new(),
+        );
+        let rv_locks = collect_hw_interrupt_lock_events(&rv_prog, ArchKind::Riscv64, &[]);
+        assert_eq!(rv_locks.len(), 2);
+        rv_prog.locks = rv_locks
+            .iter()
+            .map(|l| {
+                lock_event(
+                    l.site.get(),
+                    l.runtime.as_str(),
+                    &l.api,
+                    l.lock_kind,
+                    l.operation,
+                )
+            })
+            .collect();
+        let rv_slice = slice_function_by_locks(&rv_prog, &rv_prog.functions[0]);
+        assert_eq!(rv_slice.locks.len(), 1);
+        assert_eq!(rv_slice.locks[0].kind, LockSpanKind::CriticalSection);
+        assert_eq!(rv_slice.segments.len(), 3);
+        assert_eq!(rv_slice.segments[0].wcet_cycles, Some(1.0));
+        assert_eq!(rv_slice.segments[1].preemptible, Some(false));
+        assert_eq!(rv_slice.segments[1].wcet_cycles, Some(10.0));
+        assert_eq!(rv_slice.segments[2].wcet_cycles, Some(3.0));
+
+        // AArch64 paired msr daifset #2 / msr daifclr #2.
+        let aa_prog = make_program(
+            vec![CfgBlockDraft {
+                address: 0x1000,
+                size: 12,
+                instructions: vec![
+                    hw_insn(0x1000, "msr", "daifset, #2", 2.0),
+                    hw_insn(0x1004, "add", "x0, x0, #1", 4.0),
+                    hw_insn(0x1008, "msr", "daifclr, #2", 2.0),
+                ],
+                calls: Vec::new(),
+                cycles: Some(CostRange::exact(8.0)),
+                terminator: CfgTerminator::Return,
+            }],
+            Vec::new(),
+            Vec::new(),
+        );
+        let aa_locks = collect_hw_interrupt_lock_events(&aa_prog, ArchKind::Aarch64, &[]);
+        assert_eq!(aa_locks.len(), 2);
+
+        // x86-64 unpaired `cli` emits 0; duplicate rust-critical-section skips hw detection.
+        let x86_unpaired = make_program(
+            vec![CfgBlockDraft {
+                address: 0x1000,
+                size: 4,
+                instructions: vec![hw_insn(0x1000, "cli", "", 1.0)],
+                calls: Vec::new(),
+                cycles: Some(CostRange::exact(1.0)),
+                terminator: CfgTerminator::Return,
+            }],
+            Vec::new(),
+            Vec::new(),
+        );
+        assert_eq!(
+            collect_hw_interrupt_lock_events(&x86_unpaired, ArchKind::X86_64, &[]),
+            Vec::new()
+        );
+        assert_eq!(
+            collect_hw_interrupt_lock_events(
+                &rv_prog,
+                ArchKind::Riscv64,
+                &[LockEvent {
+                    id: LockEventId::new("lock:cs"),
+                    function: FunctionId::new("fn:0x1000"),
+                    context: None,
+                    site: Addr::new(0x1004),
+                    extent: None,
+                    call_site: None,
+                    runtime: RuntimeId::new("rust-critical-section"),
+                    api: "critical_section::acquire".to_owned(),
+                    lock_kind: LockKind::Other,
+                    operation: LockOperation::Acquire,
+                    inlined: false,
+                    inline_depth: None,
+                    confidence: Confidence::High,
+                }],
+            ),
+            Vec::new()
+        );
     }
 }

@@ -3280,6 +3280,11 @@ impl<'a> Analyzer<'a> {
             frequency_domain.as_ref(),
             self.image,
         );
+        locks.extend(crate::lock_slices::collect_hw_interrupt_lock_events(
+            &program_cfg,
+            self.image.arch,
+            &locks,
+        ));
         for logical in &logical_functions {
             if program_cfg.function(&logical.id).is_none() {
                 program_cfg

@@ -1927,6 +1927,8 @@ fn is_system(mnemonic: &str) -> bool {
             | "ecall"
             | "ebreak"
             | "int3"
+            | "cli"
+            | "sti"
             | "hlt"
             | "mrs"
             | "msr"
