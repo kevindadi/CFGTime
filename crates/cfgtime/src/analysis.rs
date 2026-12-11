@@ -1676,6 +1676,9 @@ impl<'a> Analyzer<'a> {
                 | ValueSource::AddRegister { .. }
                 | ValueSource::IndexedLoad { .. }
                 | ValueSource::ShiftRegister { .. }
+                | ValueSource::ShiftRightLogical { .. }
+                | ValueSource::ShiftRightArithmetic { .. }
+                | ValueSource::BitfieldExtract { .. }
                 | ValueSource::Select { .. } => {}
             }
         }

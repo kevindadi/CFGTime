@@ -310,6 +310,106 @@ impl StridedInterval {
             None => self,
         }
     }
+
+    #[must_use]
+    fn lshr(self, shift: u8, bits: u8) -> Self {
+        if self == Self::Bottom {
+            return Self::Bottom;
+        }
+        if shift == 0 {
+            return self;
+        }
+        if u32::from(shift) >= u32::from(bits) {
+            return Self::Const(0);
+        }
+        let bitmask = mask_for_bits(bits);
+        match self.bounds() {
+            Some((min, max, stride)) => {
+                let lo = min >> shift;
+                let hi = max >> shift;
+                let next_stride = if stride > 1 && (stride & ((1_u64 << shift) - 1)) == 0 {
+                    (stride >> shift).max(1)
+                } else {
+                    1
+                };
+                Self::from_bounds(lo, hi, next_stride)
+            }
+            None => Self::from_bounds(0, bitmask >> shift, 1),
+        }
+    }
+
+    #[must_use]
+    fn ashr(self, shift: u8, bits: u8) -> Self {
+        if self == Self::Bottom {
+            return Self::Bottom;
+        }
+        if shift == 0 {
+            return self;
+        }
+        let bitmask = mask_for_bits(bits);
+        let sign_bit = 1_u64 << u32::from(bits.saturating_sub(1));
+        if let Self::Const(val) = self {
+            let masked = val & bitmask;
+            let shift_amt = u32::from(shift).min(u32::from(bits.saturating_sub(1)));
+            let signed = if (masked & sign_bit) != 0 {
+                (masked | !bitmask).cast_signed() >> shift_amt
+            } else {
+                masked.cast_signed() >> shift_amt
+            };
+            return Self::Const(signed.cast_unsigned() & bitmask);
+        }
+        if let Some((_, max, _)) = self.bounds()
+            && max < sign_bit
+        {
+            return self.lshr(shift, bits);
+        }
+        Self::Top
+    }
+
+    #[must_use]
+    fn bitfield_extract(self, lsb: u8, width: u8, signed: bool, bits: u8) -> Self {
+        if self == Self::Bottom {
+            return Self::Bottom;
+        }
+        if width == 0 {
+            return Self::Const(0);
+        }
+        if !signed {
+            if lsb == 0 && u32::from(width) >= u32::from(bits) {
+                return self;
+            }
+            let mask = if width >= 64 {
+                u64::MAX
+            } else {
+                (1_u64 << width) - 1
+            };
+            return self.lshr(lsb, bits).bitand_const(mask, bits);
+        }
+        let bitmask = mask_for_bits(bits);
+        let width_mask = if width >= 64 {
+            u64::MAX
+        } else {
+            (1_u64 << width) - 1
+        };
+        let field_sign = 1_u64 << u32::from(width.saturating_sub(1));
+        if let Self::Const(val) = self {
+            let shifted = (val & bitmask).checked_shr(u32::from(lsb)).unwrap_or(0);
+            let field = shifted & width_mask;
+            let extended = if width < 64 && (field & field_sign) != 0 {
+                field | !width_mask
+            } else {
+                field
+            };
+            return Self::Const(extended & bitmask);
+        }
+        if width < 64
+            && let Some((_, max, _)) = self.bounds()
+            && ((max & bitmask).checked_shr(u32::from(lsb)).unwrap_or(0)) < field_sign
+        {
+            return self.lshr(lsb, bits).bitand_const(width_mask, bits);
+        }
+        Self::Top
+    }
 }
 
 /// Signed strided interval used for offsets relative to entry `sp_0`.
@@ -1131,6 +1231,35 @@ fn eval_value_source(
         ValueSource::ShiftRegister { base, shift } => match state.reg(arch, base) {
             AbstractValue::Absolute(si) => AbstractValue::Absolute(si.shl(shift, bits)),
             AbstractValue::Bottom => AbstractValue::Bottom,
+            AbstractValue::StackRelative(_) | AbstractValue::Top => AbstractValue::Top,
+        },
+        ValueSource::ShiftRightLogical { base, shift } => match state.reg(arch, base) {
+            AbstractValue::Absolute(si) => AbstractValue::Absolute(si.lshr(shift, bits)),
+            AbstractValue::Bottom => AbstractValue::Bottom,
+            AbstractValue::StackRelative(_) | AbstractValue::Top => {
+                AbstractValue::Absolute(StridedInterval::Top.lshr(shift, bits))
+            }
+        },
+        ValueSource::ShiftRightArithmetic { base, shift } => match state.reg(arch, base) {
+            AbstractValue::Absolute(si) => AbstractValue::Absolute(si.ashr(shift, bits)),
+            AbstractValue::Bottom => AbstractValue::Bottom,
+            AbstractValue::StackRelative(_) | AbstractValue::Top => AbstractValue::Top,
+        },
+        ValueSource::BitfieldExtract {
+            base,
+            lsb,
+            width,
+            signed,
+        } => match state.reg(arch, base) {
+            AbstractValue::Absolute(si) => {
+                AbstractValue::Absolute(si.bitfield_extract(lsb, width, signed, bits))
+            }
+            AbstractValue::Bottom => AbstractValue::Bottom,
+            AbstractValue::StackRelative(_) | AbstractValue::Top if !signed => {
+                AbstractValue::Absolute(
+                    StridedInterval::Top.bitfield_extract(lsb, width, false, bits),
+                )
+            }
             AbstractValue::StackRelative(_) | AbstractValue::Top => AbstractValue::Top,
         },
         ValueSource::Select { left, right } => state.reg(arch, left).join(state.reg(arch, right)),
@@ -2756,5 +2885,29 @@ mod tests {
 
         // Narrowing tightens `Top` down to refined interval.
         assert_eq!(StridedInterval::Top.narrow(refined), refined);
+    }
+
+    #[test]
+    fn shift_right_and_bitfield_extract_narrow_top_and_preserve_signs() {
+        // Logical right shift narrows `Top` (64-bit) by 61 into `[0, 7]`.
+        assert_eq!(
+            StridedInterval::Top.lshr(61, 64),
+            StridedInterval::from_bounds(0, 7, 1)
+        );
+        // Unsigned bitfield extract `[4..7)` narrows `Top` to `[0, 7]`.
+        assert_eq!(
+            StridedInterval::Top.bitfield_extract(4, 3, false, 64),
+            StridedInterval::from_bounds(0, 7, 1)
+        );
+        // Signed 8-bit extract sign-extends `0xfe` -> `-2` (`0xffff_ffff_ffff_fffe`).
+        assert_eq!(
+            StridedInterval::Const(0x1fe).bitfield_extract(0, 8, true, 64),
+            StridedInterval::Const((-2_i64).cast_unsigned())
+        );
+        // Arithmetic shift right of negative 64-bit value preserves sign bits.
+        assert_eq!(
+            StridedInterval::Const((-16_i64).cast_unsigned()).ashr(2, 64),
+            StridedInterval::Const((-4_i64).cast_unsigned())
+        );
     }
 }

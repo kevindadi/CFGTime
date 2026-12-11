@@ -65,6 +65,31 @@ pub enum ValueSource {
         /// Left shift amount.
         shift: u8,
     },
+    /// Logical right shift by a constant (`srli`, `lsr`, `shr`).
+    ShiftRightLogical {
+        /// Base register.
+        base: RegId,
+        /// Right shift amount.
+        shift: u8,
+    },
+    /// Arithmetic right shift by a constant (`srai`, `asr`, `sar`).
+    ShiftRightArithmetic {
+        /// Base register.
+        base: RegId,
+        /// Right shift amount.
+        shift: u8,
+    },
+    /// Bitfield extract (`ubfx`, `sbfx`, `ubfm`, zero/sign extension, subword right shifts).
+    BitfieldExtract {
+        /// Base register.
+        base: RegId,
+        /// Least-significant bit offset.
+        lsb: u8,
+        /// Extracted field width in bits.
+        width: u8,
+        /// True when sign-extended (`sbfx`), false when zero-extended.
+        signed: bool,
+    },
     /// Choose one of two registers based on a condition.
     Select {
         /// Value when the condition is true.
@@ -325,6 +350,11 @@ impl Decoder {
                 message: error.to_string(),
             })?;
         let Some(insn) = insns.iter().next() else {
+            if matches!(self.arch, ArchKind::Riscv32 | ArchKind::Riscv64)
+                && let Some(zba) = decode_riscv_zba_fallback(bytes, address)
+            {
+                return Ok(Some(zba));
+            }
             return Ok(None);
         };
         let size = u8::try_from(insn.bytes().len()).unwrap_or(u8::MAX);
@@ -413,6 +443,94 @@ impl Decoder {
     fn conditional(&self, mnemonic: &str, is_jump: bool) -> bool {
         is_jump && is_conditional_mnemonic(self.arch, mnemonic)
     }
+}
+
+#[allow(clippy::cast_possible_truncation)]
+fn riscv_reg_by_index(index: u32) -> Option<(&'static str, RegId)> {
+    const TABLE: [(&str, u32); 32] = [
+        ("zero", riscv::RiscVReg::RISCV_REG_ZERO),
+        ("ra", riscv::RiscVReg::RISCV_REG_RA),
+        ("sp", riscv::RiscVReg::RISCV_REG_SP),
+        ("gp", riscv::RiscVReg::RISCV_REG_GP),
+        ("tp", riscv::RiscVReg::RISCV_REG_TP),
+        ("t0", riscv::RiscVReg::RISCV_REG_T0),
+        ("t1", riscv::RiscVReg::RISCV_REG_T1),
+        ("t2", riscv::RiscVReg::RISCV_REG_T2),
+        ("s0", riscv::RiscVReg::RISCV_REG_S0),
+        ("s1", riscv::RiscVReg::RISCV_REG_S1),
+        ("a0", riscv::RiscVReg::RISCV_REG_A0),
+        ("a1", riscv::RiscVReg::RISCV_REG_A1),
+        ("a2", riscv::RiscVReg::RISCV_REG_A2),
+        ("a3", riscv::RiscVReg::RISCV_REG_A3),
+        ("a4", riscv::RiscVReg::RISCV_REG_A4),
+        ("a5", riscv::RiscVReg::RISCV_REG_A5),
+        ("a6", riscv::RiscVReg::RISCV_REG_A6),
+        ("a7", riscv::RiscVReg::RISCV_REG_A7),
+        ("s2", riscv::RiscVReg::RISCV_REG_S2),
+        ("s3", riscv::RiscVReg::RISCV_REG_S3),
+        ("s4", riscv::RiscVReg::RISCV_REG_S4),
+        ("s5", riscv::RiscVReg::RISCV_REG_S5),
+        ("s6", riscv::RiscVReg::RISCV_REG_S6),
+        ("s7", riscv::RiscVReg::RISCV_REG_S7),
+        ("s8", riscv::RiscVReg::RISCV_REG_S8),
+        ("s9", riscv::RiscVReg::RISCV_REG_S9),
+        ("s10", riscv::RiscVReg::RISCV_REG_S10),
+        ("s11", riscv::RiscVReg::RISCV_REG_S11),
+        ("t3", riscv::RiscVReg::RISCV_REG_T3),
+        ("t4", riscv::RiscVReg::RISCV_REG_T4),
+        ("t5", riscv::RiscVReg::RISCV_REG_T5),
+        ("t6", riscv::RiscVReg::RISCV_REG_T6),
+    ];
+    TABLE
+        .get(usize::try_from(index).ok()?)
+        .map(|&(name, reg)| (name, RegId(reg as u16)))
+}
+
+/// Decodes RISC-V Zba `sh1add`/`sh2add`/`sh3add` when Capstone 5.0 lacks Zba tables.
+fn decode_riscv_zba_fallback(bytes: &[u8], address: u64) -> Option<DecodedInsn> {
+    if bytes.len() < 4 {
+        return None;
+    }
+    let word = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+    if (word & 0xfe00_007f) != 0x2000_0033 {
+        return None;
+    }
+    let (mnemonic, shift) = match (word >> 12) & 0x7 {
+        2 => ("sh1add", 1_u8),
+        4 => ("sh2add", 2_u8),
+        6 => ("sh3add", 3_u8),
+        _ => return None,
+    };
+    let (rd_name, rd) = riscv_reg_by_index((word >> 7) & 0x1f)?;
+    let (rs1_name, rs1) = riscv_reg_by_index((word >> 15) & 0x1f)?;
+    let (rs2_name, rs2) = riscv_reg_by_index((word >> 20) & 0x1f)?;
+    Some(DecodedInsn {
+        address,
+        size: 4,
+        mnemonic: mnemonic.to_owned(),
+        operands: format!("{rd_name}, {rs1_name}, {rs2_name}"),
+        is_call: false,
+        is_jump: false,
+        is_return: false,
+        is_conditional: false,
+        direct_target: None,
+        value: Some(ValueEffect {
+            dest: rd,
+            source: ValueSource::AddRegister {
+                base: rs2,
+                addend: rs1,
+                shift,
+            },
+        }),
+        memory_write: None,
+        memory_accesses: Vec::new(),
+        indirect: None,
+        regs_read: vec![rs1, rs2],
+        regs_write: vec![rd],
+        compare: None,
+        branch_registers: None,
+        compare_registers: None,
+    })
 }
 
 #[allow(clippy::cast_possible_truncation)]
@@ -1509,6 +1627,153 @@ fn aarch64_value_effect(detail: &capstone::InsnDetail<'_>, mnemonic: &str) -> Op
                 },
             })
         }
+        "orr" => {
+            let arm64::Arm64OperandType::Reg(base) = &operands.get(1)?.op_type else {
+                return None;
+            };
+            let arm64::Arm64OperandType::Imm(value) = &operands.get(2)?.op_type else {
+                return None;
+            };
+            Some(ValueEffect {
+                dest,
+                source: ValueSource::OrImmediate {
+                    base: aarch64_register(*base),
+                    imm: u64::from_ne_bytes(value.to_ne_bytes()),
+                },
+            })
+        }
+        "lsl" if dest_width == 8 => {
+            let arm64::Arm64OperandType::Reg(base) = &operands.get(1)?.op_type else {
+                return None;
+            };
+            let arm64::Arm64OperandType::Imm(shift) = &operands.get(2)?.op_type else {
+                return None;
+            };
+            Some(ValueEffect {
+                dest,
+                source: ValueSource::ShiftRegister {
+                    base: aarch64_register(*base),
+                    shift: u8::try_from(*shift).ok()?,
+                },
+            })
+        }
+        "lsr" => {
+            let arm64::Arm64OperandType::Reg(base) = &operands.get(1)?.op_type else {
+                return None;
+            };
+            let arm64::Arm64OperandType::Imm(shift) = &operands.get(2)?.op_type else {
+                return None;
+            };
+            let base = aarch64_register(*base);
+            if dest_width == 8 {
+                Some(ValueEffect {
+                    dest,
+                    source: ValueSource::ShiftRightLogical {
+                        base,
+                        shift: u8::try_from(*shift).ok()?,
+                    },
+                })
+            } else if *shift >= 0 && *shift < 32 {
+                Some(ValueEffect {
+                    dest,
+                    source: ValueSource::BitfieldExtract {
+                        base,
+                        lsb: u8::try_from(*shift).ok()?,
+                        width: u8::try_from(32 - *shift).ok()?,
+                        signed: false,
+                    },
+                })
+            } else {
+                None
+            }
+        }
+        "asr" if dest_width == 8 => {
+            let arm64::Arm64OperandType::Reg(base) = &operands.get(1)?.op_type else {
+                return None;
+            };
+            let arm64::Arm64OperandType::Imm(shift) = &operands.get(2)?.op_type else {
+                return None;
+            };
+            Some(ValueEffect {
+                dest,
+                source: ValueSource::ShiftRightArithmetic {
+                    base: aarch64_register(*base),
+                    shift: u8::try_from(*shift).ok()?,
+                },
+            })
+        }
+        "ubfx" | "sbfx" => {
+            let arm64::Arm64OperandType::Reg(base) = &operands.get(1)?.op_type else {
+                return None;
+            };
+            let arm64::Arm64OperandType::Imm(lsb) = &operands.get(2)?.op_type else {
+                return None;
+            };
+            let arm64::Arm64OperandType::Imm(width) = &operands.get(3)?.op_type else {
+                return None;
+            };
+            Some(ValueEffect {
+                dest,
+                source: ValueSource::BitfieldExtract {
+                    base: aarch64_register(*base),
+                    lsb: u8::try_from(*lsb).ok()?,
+                    width: u8::try_from(*width).ok()?,
+                    signed: mnemonic == "sbfx",
+                },
+            })
+        }
+        "ubfm" => {
+            let arm64::Arm64OperandType::Reg(base) = &operands.get(1)?.op_type else {
+                return None;
+            };
+            let arm64::Arm64OperandType::Imm(rotate) = &operands.get(2)?.op_type else {
+                return None;
+            };
+            let arm64::Arm64OperandType::Imm(size_bit) = &operands.get(3)?.op_type else {
+                return None;
+            };
+            let base = aarch64_register(*base);
+            if *size_bit >= *rotate {
+                Some(ValueEffect {
+                    dest,
+                    source: ValueSource::BitfieldExtract {
+                        base,
+                        lsb: u8::try_from(*rotate).ok()?,
+                        width: u8::try_from(*size_bit - *rotate + 1).ok()?,
+                        signed: false,
+                    },
+                })
+            } else if dest_width == 8 && *size_bit + 1 == *rotate && *rotate > 0 && *rotate < 64 {
+                Some(ValueEffect {
+                    dest,
+                    source: ValueSource::ShiftRegister {
+                        base,
+                        shift: u8::try_from(64 - *rotate).ok()?,
+                    },
+                })
+            } else {
+                None
+            }
+        }
+        "uxtb" | "uxth" | "uxtw" => {
+            let arm64::Arm64OperandType::Reg(base) = &operands.get(1)?.op_type else {
+                return None;
+            };
+            let width = match mnemonic {
+                "uxtb" => 8,
+                "uxth" => 16,
+                _ => 32,
+            };
+            Some(ValueEffect {
+                dest,
+                source: ValueSource::BitfieldExtract {
+                    base: aarch64_register(*base),
+                    lsb: 0,
+                    width,
+                    signed: false,
+                },
+            })
+        }
         _ => None,
     }
 }
@@ -1678,6 +1943,111 @@ fn riscv_value_effect(
                 },
             })
         }
+        "srli" => {
+            let (base, shift) = match (operands.get(1), operands.get(2)) {
+                (Some(riscv::RiscVOperand::Reg(base)), Some(riscv::RiscVOperand::Imm(shift))) => {
+                    (*base, *shift)
+                }
+                (Some(riscv::RiscVOperand::Imm(shift)), None) => (dest, *shift),
+                _ => return None,
+            };
+            Some(ValueEffect {
+                dest,
+                source: ValueSource::ShiftRightLogical {
+                    base,
+                    shift: u8::try_from(shift).ok()?,
+                },
+            })
+        }
+        "srliw" => {
+            let (Some(riscv::RiscVOperand::Reg(base)), Some(riscv::RiscVOperand::Imm(shift))) =
+                (operands.get(1), operands.get(2))
+            else {
+                return None;
+            };
+            if *shift >= 0 && *shift < 32 {
+                Some(ValueEffect {
+                    dest,
+                    source: ValueSource::BitfieldExtract {
+                        base: *base,
+                        lsb: u8::try_from(*shift).ok()?,
+                        width: u8::try_from(32 - *shift).ok()?,
+                        signed: false,
+                    },
+                })
+            } else {
+                None
+            }
+        }
+        "srai" => {
+            let (base, shift) = match (operands.get(1), operands.get(2)) {
+                (Some(riscv::RiscVOperand::Reg(base)), Some(riscv::RiscVOperand::Imm(shift))) => {
+                    (*base, *shift)
+                }
+                (Some(riscv::RiscVOperand::Imm(shift)), None) => (dest, *shift),
+                _ => return None,
+            };
+            Some(ValueEffect {
+                dest,
+                source: ValueSource::ShiftRightArithmetic {
+                    base,
+                    shift: u8::try_from(shift).ok()?,
+                },
+            })
+        }
+        "ori" => {
+            let (Some(riscv::RiscVOperand::Reg(base)), Some(riscv::RiscVOperand::Imm(imm))) =
+                (operands.get(1), operands.get(2))
+            else {
+                return None;
+            };
+            Some(ValueEffect {
+                dest,
+                source: ValueSource::OrImmediate {
+                    base: *base,
+                    imm: u64::from_ne_bytes(imm.to_ne_bytes()),
+                },
+            })
+        }
+        "sh1add" | "sh2add" | "sh3add" => {
+            let (Some(riscv::RiscVOperand::Reg(rs1)), Some(riscv::RiscVOperand::Reg(rs2))) =
+                (operands.get(1), operands.get(2))
+            else {
+                return None;
+            };
+            let shift = match mnemonic {
+                "sh1add" => 1,
+                "sh2add" => 2,
+                _ => 3,
+            };
+            Some(ValueEffect {
+                dest,
+                source: ValueSource::AddRegister {
+                    base: *rs2,
+                    addend: *rs1,
+                    shift,
+                },
+            })
+        }
+        "zext.b" | "zext.h" | "zext.w" => {
+            let Some(riscv::RiscVOperand::Reg(base)) = operands.get(1) else {
+                return None;
+            };
+            let width = match mnemonic {
+                "zext.b" => 8,
+                "zext.h" => 16,
+                _ => 32,
+            };
+            Some(ValueEffect {
+                dest,
+                source: ValueSource::BitfieldExtract {
+                    base: *base,
+                    lsb: 0,
+                    width,
+                    signed: false,
+                },
+            })
+        }
         "ld" | "lw" | "ldsp" | "lwsp" => {
             let (base, disp) = match (operands.get(1), operands.get(2)) {
                 (Some(riscv::RiscVOperand::Mem(memory)), _) => (memory.base(), memory.disp()),
@@ -1727,6 +2097,48 @@ fn x86_64_register(register: RegId) -> RegId {
         .unwrap_or(register)
 }
 
+#[allow(clippy::cast_possible_truncation)]
+fn x86_64_subreg_parent_and_width(register: RegId) -> Option<(RegId, u8)> {
+    let reg = x86_64_register(register);
+    let mapping = [
+        (x86::X86Reg::X86_REG_AL, x86::X86Reg::X86_REG_RAX, 8),
+        (x86::X86Reg::X86_REG_BL, x86::X86Reg::X86_REG_RBX, 8),
+        (x86::X86Reg::X86_REG_CL, x86::X86Reg::X86_REG_RCX, 8),
+        (x86::X86Reg::X86_REG_DL, x86::X86Reg::X86_REG_RDX, 8),
+        (x86::X86Reg::X86_REG_SIL, x86::X86Reg::X86_REG_RSI, 8),
+        (x86::X86Reg::X86_REG_DIL, x86::X86Reg::X86_REG_RDI, 8),
+        (x86::X86Reg::X86_REG_BPL, x86::X86Reg::X86_REG_RBP, 8),
+        (x86::X86Reg::X86_REG_SPL, x86::X86Reg::X86_REG_RSP, 8),
+        (x86::X86Reg::X86_REG_R8B, x86::X86Reg::X86_REG_R8, 8),
+        (x86::X86Reg::X86_REG_R9B, x86::X86Reg::X86_REG_R9, 8),
+        (x86::X86Reg::X86_REG_R10B, x86::X86Reg::X86_REG_R10, 8),
+        (x86::X86Reg::X86_REG_R11B, x86::X86Reg::X86_REG_R11, 8),
+        (x86::X86Reg::X86_REG_R12B, x86::X86Reg::X86_REG_R12, 8),
+        (x86::X86Reg::X86_REG_R13B, x86::X86Reg::X86_REG_R13, 8),
+        (x86::X86Reg::X86_REG_R14B, x86::X86Reg::X86_REG_R14, 8),
+        (x86::X86Reg::X86_REG_R15B, x86::X86Reg::X86_REG_R15, 8),
+        (x86::X86Reg::X86_REG_AX, x86::X86Reg::X86_REG_RAX, 16),
+        (x86::X86Reg::X86_REG_BX, x86::X86Reg::X86_REG_RBX, 16),
+        (x86::X86Reg::X86_REG_CX, x86::X86Reg::X86_REG_RCX, 16),
+        (x86::X86Reg::X86_REG_DX, x86::X86Reg::X86_REG_RDX, 16),
+        (x86::X86Reg::X86_REG_SI, x86::X86Reg::X86_REG_RSI, 16),
+        (x86::X86Reg::X86_REG_DI, x86::X86Reg::X86_REG_RDI, 16),
+        (x86::X86Reg::X86_REG_BP, x86::X86Reg::X86_REG_RBP, 16),
+        (x86::X86Reg::X86_REG_SP, x86::X86Reg::X86_REG_RSP, 16),
+        (x86::X86Reg::X86_REG_R8W, x86::X86Reg::X86_REG_R8, 16),
+        (x86::X86Reg::X86_REG_R9W, x86::X86Reg::X86_REG_R9, 16),
+        (x86::X86Reg::X86_REG_R10W, x86::X86Reg::X86_REG_R10, 16),
+        (x86::X86Reg::X86_REG_R11W, x86::X86Reg::X86_REG_R11, 16),
+        (x86::X86Reg::X86_REG_R12W, x86::X86Reg::X86_REG_R12, 16),
+        (x86::X86Reg::X86_REG_R13W, x86::X86Reg::X86_REG_R13, 16),
+        (x86::X86Reg::X86_REG_R14W, x86::X86Reg::X86_REG_R14, 16),
+        (x86::X86Reg::X86_REG_R15W, x86::X86Reg::X86_REG_R15, 16),
+    ];
+    mapping
+        .iter()
+        .find_map(|(from, to, w)| (reg.0 == *from as u16).then_some((RegId(*to as u16), *w)))
+}
+
 #[allow(clippy::cast_possible_truncation, clippy::too_many_lines)]
 fn x86_value_effect(
     detail: &capstone::InsnDetail<'_>,
@@ -1741,6 +2153,11 @@ fn x86_value_effect(
             | "movq"
             | "movslq"
             | "movsxd"
+            | "movzx"
+            | "movzbl"
+            | "movzwl"
+            | "movzbq"
+            | "movzwq"
             | "lea"
             | "leaq"
             | "xor"
@@ -1761,6 +2178,21 @@ fn x86_value_effect(
             | "and"
             | "andl"
             | "andq"
+            | "or"
+            | "orl"
+            | "orq"
+            | "shl"
+            | "shll"
+            | "shlq"
+            | "sal"
+            | "sall"
+            | "salq"
+            | "shr"
+            | "shrl"
+            | "shrq"
+            | "sar"
+            | "sarl"
+            | "sarq"
     ) {
         return None;
     }
@@ -1768,12 +2200,13 @@ fn x86_value_effect(
         return None;
     };
     let operands: Vec<_> = x86_detail.operands().collect();
-    let x86::X86OperandType::Reg(dest) = operands.first()?.op_type else {
+    let x86::X86OperandType::Reg(raw_dest) = operands.first()?.op_type else {
         return None;
     };
     // Writing a 32-bit GPR zero-extends into its 64-bit parent. GCC emits
     // `mov $func,%edi` for an argument at -O0, so normalize both sides.
-    let dest = x86_64_register(dest);
+    let dest = x86_64_register(raw_dest);
+    let is_64 = raw_dest == dest;
     if matches!(mnemonic, "inc" | "incl" | "incq") {
         return Some(ValueEffect {
             dest,
@@ -1789,21 +2222,74 @@ fn x86_value_effect(
             },
         });
     }
+    if operands.len() == 1 && matches!(mnemonic, "shl" | "shll" | "shlq" | "sal" | "sall" | "salq")
+    {
+        return is_64.then_some(ValueEffect {
+            dest,
+            source: ValueSource::ShiftRegister {
+                base: dest,
+                shift: 1,
+            },
+        });
+    }
+    if operands.len() == 1 && matches!(mnemonic, "shr" | "shrl" | "shrq") {
+        return if is_64 {
+            Some(ValueEffect {
+                dest,
+                source: ValueSource::ShiftRightLogical {
+                    base: dest,
+                    shift: 1,
+                },
+            })
+        } else {
+            Some(ValueEffect {
+                dest,
+                source: ValueSource::BitfieldExtract {
+                    base: dest,
+                    lsb: 1,
+                    width: 31,
+                    signed: false,
+                },
+            })
+        };
+    }
+    if operands.len() == 1 && matches!(mnemonic, "sar" | "sarl" | "sarq") {
+        return is_64.then_some(ValueEffect {
+            dest,
+            source: ValueSource::ShiftRightArithmetic {
+                base: dest,
+                shift: 1,
+            },
+        });
+    }
     let source = match operands.get(1)?.op_type {
         x86::X86OperandType::Reg(register) => {
-            let source = x86_64_register(register);
-            if mnemonic.starts_with("xor") && source == dest {
-                ValueSource::Immediate(0)
-            } else if mnemonic.starts_with("add") {
-                ValueSource::AddRegister {
-                    base: dest,
-                    addend: source,
-                    shift: 0,
+            if matches!(
+                mnemonic,
+                "movzx" | "movzbl" | "movzwl" | "movzbq" | "movzwq"
+            ) {
+                let (parent, width) = x86_64_subreg_parent_and_width(register)?;
+                ValueSource::BitfieldExtract {
+                    base: parent,
+                    lsb: 0,
+                    width,
+                    signed: false,
                 }
-            } else if matches!(mnemonic, "mov" | "movabs" | "movq" | "movslq" | "movsxd") {
-                ValueSource::Copy(source)
             } else {
-                return None;
+                let source = x86_64_register(register);
+                if mnemonic.starts_with("xor") && source == dest {
+                    ValueSource::Immediate(0)
+                } else if mnemonic.starts_with("add") {
+                    ValueSource::AddRegister {
+                        base: dest,
+                        addend: source,
+                        shift: 0,
+                    }
+                } else if matches!(mnemonic, "mov" | "movabs" | "movq" | "movslq" | "movsxd") {
+                    ValueSource::Copy(source)
+                } else {
+                    return None;
+                }
             }
         }
         x86::X86OperandType::Imm(value) => {
@@ -1822,6 +2308,34 @@ fn x86_value_effect(
                     base: dest,
                     imm: u64::from_ne_bytes(value.to_ne_bytes()),
                 }
+            } else if mnemonic.starts_with("or") && is_64 {
+                ValueSource::OrImmediate {
+                    base: dest,
+                    imm: u64::from_ne_bytes(value.to_ne_bytes()),
+                }
+            } else if matches!(mnemonic, "shl" | "shll" | "shlq" | "sal" | "sall" | "salq") {
+                let shift = u8::try_from(value).ok()?;
+                if !is_64 {
+                    return None;
+                }
+                ValueSource::ShiftRegister { base: dest, shift }
+            } else if matches!(mnemonic, "shr" | "shrl" | "shrq") {
+                let shift = u8::try_from(value).ok()?;
+                if is_64 {
+                    ValueSource::ShiftRightLogical { base: dest, shift }
+                } else if shift < 32 {
+                    ValueSource::BitfieldExtract {
+                        base: dest,
+                        lsb: shift,
+                        width: 32 - shift,
+                        signed: false,
+                    }
+                } else {
+                    return None;
+                }
+            } else if matches!(mnemonic, "sar" | "sarl" | "sarq") && is_64 {
+                let shift = u8::try_from(value).ok()?;
+                ValueSource::ShiftRightArithmetic { base: dest, shift }
             } else if matches!(mnemonic, "mov" | "movabs" | "movq" | "movslq" | "movsxd") {
                 ValueSource::Immediate(u64::from_ne_bytes(value.to_ne_bytes()))
             } else {
@@ -1830,6 +2344,25 @@ fn x86_value_effect(
         }
         x86::X86OperandType::Mem(memory) => {
             if memory.index().0 != 0 {
+                if mnemonic.starts_with("lea")
+                    && memory.disp() == 0
+                    && matches!(memory.scale(), 1 | 2 | 4 | 8)
+                {
+                    let shift = u8::try_from(memory.scale().cast_unsigned().ilog2()).ok()?;
+                    let index = x86_64_register(memory.index());
+                    let source = if memory.base().0 != 0 {
+                        ValueSource::AddRegister {
+                            base: x86_64_register(memory.base()),
+                            addend: index,
+                            shift,
+                        }
+                    } else if shift > 0 {
+                        ValueSource::ShiftRegister { base: index, shift }
+                    } else {
+                        ValueSource::Copy(index)
+                    };
+                    return Some(ValueEffect { dest, source });
+                }
                 if !mnemonic.starts_with("mov") {
                     return None;
                 }
@@ -2379,6 +2912,112 @@ mod tests {
         assert!(matches!(
             eff.source,
             ValueSource::AndImmediate { imm: 3, .. }
+        ));
+    }
+
+    #[test]
+    fn isa_shift_bitfield_and_scaled_add_effects() {
+        let rv64 = Decoder::new(ArchKind::Riscv64).unwrap();
+        // srli a0, a0, 61 -> 0x03d55513
+        let insn_rv_right = rv64
+            .decode_one(&[0x13, 0x55, 0xd5, 0x03], 0x1000)
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            insn_rv_right.value.unwrap().source,
+            ValueSource::ShiftRightLogical { shift: 61, .. }
+        ));
+        // srai a0, a0, 4 -> 0x40455513
+        let insn_rv_arith = rv64
+            .decode_one(&[0x13, 0x55, 0x45, 0x40], 0x1004)
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            insn_rv_arith.value.unwrap().source,
+            ValueSource::ShiftRightArithmetic { shift: 4, .. }
+        ));
+        // sh2add a0, a1, a2 -> 0x20c5c533
+        let rv_sh2add = rv64
+            .decode_one(&[0x33, 0xc5, 0xc5, 0x20], 0x1008)
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            rv_sh2add.value.unwrap().source,
+            ValueSource::AddRegister { shift: 2, .. }
+        ));
+
+        let arm64 = Decoder::new(ArchKind::Aarch64).unwrap();
+        // lsr x0, x0, #61 -> ubfm x0, x0, #61, #63 -> 0xd37dfc00
+        let aa_lsr = arm64
+            .decode_one(&[0x00, 0xfc, 0x7d, 0xd3], 0x2000)
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            aa_lsr.value.unwrap().source,
+            ValueSource::ShiftRightLogical { shift: 61, .. }
+                | ValueSource::BitfieldExtract {
+                    lsb: 61,
+                    width: 3,
+                    signed: false,
+                    ..
+                }
+        ));
+        // ubfx x0, x1, #4, #3 -> ubfm x0, x1, #4, #6 -> 0xd3441820
+        let aa_ubfx = arm64
+            .decode_one(&[0x20, 0x18, 0x44, 0xd3], 0x2004)
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            aa_ubfx.value.unwrap().source,
+            ValueSource::BitfieldExtract {
+                lsb: 4,
+                width: 3,
+                signed: false,
+                ..
+            }
+        ));
+
+        let x86 = Decoder::new(ArchKind::X86_64).unwrap();
+        // shr rax, 61 -> 48 c1 e8 3d
+        let insn_right = x86
+            .decode_one(&[0x48, 0xc1, 0xe8, 0x3d], 0x3000)
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            insn_right.value.unwrap().source,
+            ValueSource::ShiftRightLogical { shift: 61, .. }
+        ));
+        // shl rax, 3 -> 48 c1 e0 03
+        let insn_left = x86
+            .decode_one(&[0x48, 0xc1, 0xe0, 0x03], 0x3004)
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            insn_left.value.unwrap().source,
+            ValueSource::ShiftRegister { shift: 3, .. }
+        ));
+        // lea rax, [rdi + rsi*4] -> 48 8d 04 b7
+        let x86_lea = x86
+            .decode_one(&[0x48, 0x8d, 0x04, 0xb7], 0x3008)
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            x86_lea.value.unwrap().source,
+            ValueSource::AddRegister { shift: 2, .. }
+        ));
+        // movzx eax, bl -> 0f b6 c3
+        let x86_movzx = x86
+            .decode_one(&[0x0f, 0xb6, 0xc3], 0x300c)
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            x86_movzx.value.unwrap().source,
+            ValueSource::BitfieldExtract {
+                lsb: 0,
+                width: 8,
+                signed: false,
+                ..
+            }
         ));
     }
 }

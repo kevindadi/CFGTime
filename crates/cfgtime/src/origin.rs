@@ -178,6 +178,9 @@ fn resolve_effect(
         ValueSource::AddRegister { .. }
         | ValueSource::IndexedLoad { .. }
         | ValueSource::ShiftRegister { .. }
+        | ValueSource::ShiftRightLogical { .. }
+        | ValueSource::ShiftRightArithmetic { .. }
+        | ValueSource::BitfieldExtract { .. }
         | ValueSource::Select { .. } => None,
     }
 }
@@ -1568,6 +1571,9 @@ fn trace_argument(
             | ValueSource::AddRegister { .. }
             | ValueSource::IndexedLoad { .. }
             | ValueSource::ShiftRegister { .. }
+            | ValueSource::ShiftRightLogical { .. }
+            | ValueSource::ShiftRightArithmetic { .. }
+            | ValueSource::BitfieldExtract { .. }
             | ValueSource::Select { .. } => return None,
         }
     }
@@ -1619,6 +1625,9 @@ pub fn forwarded_argument_index(
             | ValueSource::AddRegister { .. }
             | ValueSource::IndexedLoad { .. }
             | ValueSource::ShiftRegister { .. }
+            | ValueSource::ShiftRightLogical { .. }
+            | ValueSource::ShiftRightArithmetic { .. }
+            | ValueSource::BitfieldExtract { .. }
             | ValueSource::Select { .. } => return None,
         }
     }
