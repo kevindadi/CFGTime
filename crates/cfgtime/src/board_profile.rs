@@ -632,7 +632,6 @@ pub(crate) struct MemoryRegion {
     #[serde(default)]
     mmio: bool,
     #[serde(default)]
-    #[allow(dead_code)]
     private: bool,
 }
 
@@ -681,7 +680,6 @@ impl MemoryRegion {
     }
 
     /// Returns whether this memory region represents core-private memory (e.g. TCM).
-    #[allow(dead_code)]
     pub(crate) fn is_private(&self) -> bool {
         self.private || self.kind == MemoryKind::Tcm
     }
@@ -720,7 +718,6 @@ pub(crate) fn is_address_cacheable(regions: &[MemoryRegion], address: u64, width
 
 /// Returns whether `[address, address + width)` lies completely within a
 /// configured core-private memory region (such as ITCM/DTCM).
-#[allow(dead_code)]
 #[must_use]
 pub(crate) fn is_address_private(regions: &[MemoryRegion], address: u64, width: u32) -> bool {
     let last = address.saturating_add(u64::from(width.max(1)).saturating_sub(1));

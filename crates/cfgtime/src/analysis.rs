@@ -3053,13 +3053,14 @@ impl<'a> Analyzer<'a> {
             let info = crate::data_memory::analyze_program(&mut program_cfg, profile);
             program_cfg.data_memory = Some(info);
         }
-        if let Some(multicore) = self
-            .timing
-            .as_ref()
-            .and_then(TimingCostModel::profile)
-            .and_then(BoardProfile::multicore)
+        if let Some(board) = self.timing.as_ref().and_then(TimingCostModel::profile)
+            && let Some(multicore) = board.multicore()
         {
-            let info = crate::multicore::analyze_program(&mut program_cfg, multicore);
+            let info = crate::multicore::analyze_program(
+                &mut program_cfg,
+                multicore,
+                board.data_memory_regions(),
+            );
             program_cfg.multicore = Some(info);
         }
         let isr_vectors = std::mem::take(&mut self.isr_vectors);
