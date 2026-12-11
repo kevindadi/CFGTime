@@ -22,7 +22,7 @@ use petgraph::stable_graph::NodeIndex;
 use petgraph::visit::EdgeRef;
 
 use crate::arch::{
-    DecodedInsn, MemoryWriteSource, ValueSource, argument_register, normalize_register,
+    DecodedInsn, MemoryWriteSource, ValueEffect, ValueSource, argument_register, normalize_register,
 };
 use crate::board_profile::BoardProfile;
 use crate::cfg::{CfgEdgeKind, CfgFunction, CfgMemoryResolution, CfgTerminator, ProgramCfg};
@@ -942,6 +942,50 @@ fn parse_unsigned_asm_imm(raw: &str) -> Option<u64> {
     }
 }
 
+fn snapshot_pre_compare(
+    arch: ArchKind,
+    bits: u8,
+    insn: &DecodedInsn,
+    state: &AbstractState,
+) -> Option<CmpSnapshot> {
+    let bitmask = mask_for_bits(bits);
+    if let Some((reg, imm)) = insn.compare {
+        Some(CmpSnapshot {
+            left_reg: Some(normalize_register(arch, reg)),
+            right_reg: None,
+            left: state.reg(arch, reg),
+            right: AbstractValue::Absolute(StridedInterval::Const(imm & bitmask)),
+            eq_ne_only: false,
+        })
+    } else if let Some((lhs, rhs)) = insn.compare_registers {
+        Some(CmpSnapshot {
+            left_reg: Some(normalize_register(arch, lhs)),
+            right_reg: Some(normalize_register(arch, rhs)),
+            left: state.reg(arch, lhs),
+            right: state.reg(arch, rhs),
+            eq_ne_only: false,
+        })
+    } else if arch == ArchKind::Aarch64
+        && insn.mnemonic == "subs"
+        && !insn.operands.trim_start().starts_with('w')
+        && let Some(ValueEffect {
+            source: ValueSource::AddImmediate { base, imm },
+            ..
+        }) = insn.value
+        && imm <= 0
+    {
+        Some(CmpSnapshot {
+            left_reg: Some(normalize_register(arch, base)),
+            right_reg: None,
+            left: state.reg(arch, base),
+            right: AbstractValue::Absolute(StridedInterval::Const(imm.unsigned_abs() & bitmask)),
+            eq_ne_only: false,
+        })
+    } else {
+        None
+    }
+}
+
 #[allow(clippy::too_many_lines)]
 fn transfer_instruction(
     arch: ArchKind,
@@ -1038,6 +1082,10 @@ fn transfer_instruction(
         state.last_cmp = None;
         return;
     }
+
+    // Capture compare inputs before applying `insn.value` (so instructions like
+    // AArch64 `subs xd, xn, #imm` compare the pre-subtraction source operand).
+    let pre_cmp = snapshot_pre_compare(arch, bits, insn, state);
 
     // Evaluate explicit value effect before clobbering any additional written regs.
     let mut effect_dest: Option<RegId> = None;
@@ -1140,22 +1188,8 @@ fn transfer_instruction(
     }
 
     // Track compare / flag state.
-    if let Some((reg, imm)) = insn.compare {
-        state.last_cmp = Some(CmpSnapshot {
-            left_reg: Some(normalize_register(arch, reg)),
-            right_reg: None,
-            left: state.reg(arch, reg),
-            right: AbstractValue::Absolute(StridedInterval::Const(imm & mask_for_bits(bits))),
-            eq_ne_only: false,
-        });
-    } else if let Some((lhs, rhs)) = insn.compare_registers {
-        state.last_cmp = Some(CmpSnapshot {
-            left_reg: Some(normalize_register(arch, lhs)),
-            right_reg: Some(normalize_register(arch, rhs)),
-            left: state.reg(arch, lhs),
-            right: state.reg(arch, rhs),
-            eq_ne_only: false,
-        });
+    if let Some(cmp) = pre_cmp {
+        state.last_cmp = Some(cmp);
     } else if modifies_flags(arch, insn) {
         if let Some(dest) = effect_dest {
             state.last_cmp = Some(CmpSnapshot {
@@ -1377,6 +1411,14 @@ fn refine_edge_state(
                 )
             } else if let Some(cmp) = state.last_cmp {
                 let pred = decode_branch_predicate(arch, &lower_m, cmp.eq_ne_only)?;
+                if let (AbstractValue::Absolute(l), AbstractValue::Absolute(r)) =
+                    (cmp.left, cmp.right)
+                {
+                    let branch_pred = if taken { pred } else { pred.negate() };
+                    if eval_interval_predicate(l, r, branch_pred, bits) == Some(false) {
+                        return None;
+                    }
+                }
                 let Some(lreg) = cmp.left_reg else {
                     return Some(state.clone());
                 };
