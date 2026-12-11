@@ -31,6 +31,7 @@ use crate::loader::ArchKind;
 use crate::wcet::{frequency_hz, time_ns};
 
 const MAX_SEGMENT_LP_VARS: usize = 50_000;
+const MAX_LOCK_LIFT_DEPTH: usize = 8;
 
 /// Normalized lock resource category matching `PrioritizedTPN` `LockKind`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,14 +131,36 @@ pub struct TaskLockProfile {
 }
 
 /// Slices `function` into `2 * k + 1` sequential execution segments across its
-/// paired lock spans and computes `[bcet, wcet]` per segment.
+/// paired direct and interprocedurally lifted callee lock spans, computing
+/// `[bcet, wcet]` per segment.
 #[must_use]
-#[allow(clippy::too_many_lines)]
 pub fn slice_function_by_locks(program: &ProgramCfg, function: &CfgFunction) -> TaskLockProfile {
+    let mut visiting = BTreeSet::from([function.id.clone()]);
+    slice_function_by_locks_inner(program, function, 0, &mut visiting)
+}
+
+#[allow(clippy::too_many_lines)]
+fn slice_function_by_locks_inner(
+    program: &ProgramCfg,
+    function: &CfgFunction,
+    depth: usize,
+    visiting: &mut BTreeSet<FunctionId>,
+) -> TaskLockProfile {
     let freq_hz = frequency_hz(program);
     let analysis = cfg_graph::analyze(&function.cfg);
-    let (spans, mut caveats) = collect_paired_lock_spans(program, function, &analysis);
-    if spans.is_empty() {
+    let (direct_spans, mut caveats) = collect_paired_lock_spans(program, function, &analysis);
+    let lifted_spans = collect_lifted_callee_spans(
+        program,
+        function,
+        &analysis,
+        &direct_spans,
+        depth,
+        visiting,
+        &mut caveats,
+    );
+    let items =
+        merge_and_validate_slice_items(&function.cfg, direct_spans, lifted_spans, &mut caveats);
+    if items.is_empty() {
         return TaskLockProfile {
             function: function.id.clone(),
             locks: Vec::new(),
@@ -151,42 +174,8 @@ pub fn slice_function_by_locks(program: &ProgramCfg, function: &CfgFunction) -> 
         .iter()
         .filter_map(|item| item.wcet.as_ref().map(|wcet| (item.id.clone(), wcet)))
         .collect();
-    let loop_bounds = program
-        .wcet
-        .as_ref()
-        .and_then(|wcet| wcet.flow_facts.as_ref())
-        .map(|facts| {
-            let mut map = BTreeMap::new();
-            for entry in &facts.loops {
-                if entry.context.is_empty() {
-                    map.entry(entry.header.get())
-                        .and_modify(|current: &mut u32| *current = (*current).max(entry.bound))
-                        .or_insert(entry.bound);
-                }
-            }
-            map
-        })
-        .unwrap_or_default();
-    let loop_min_bounds = program
-        .wcet
-        .as_ref()
-        .and_then(|wcet| wcet.flow_facts.as_ref())
-        .map(|facts| {
-            let mut map = BTreeMap::new();
-            for entry in &facts.loops {
-                if entry.context.is_empty()
-                    && let Some(min_b) = entry.min_bound
-                {
-                    map.entry(entry.header.get())
-                        .and_modify(|current: &mut u32| *current = (*current).min(min_b))
-                        .or_insert(min_b);
-                }
-            }
-            map
-        })
-        .unwrap_or_default();
-
-    let locks: Vec<LockResourceSpec> = spans.iter().map(|span| span.spec.clone()).collect();
+    let (loop_bounds, loop_min_bounds) = collect_loop_fact_maps(program);
+    let locks = collect_item_lock_specs(&items);
     let Some(entry) = function.cfg.entry else {
         caveats.push("function has no entry block; lock segments are unavailable".to_owned());
         let segments = placeholder_segments(&locks, &caveats);
@@ -215,48 +204,491 @@ pub fn slice_function_by_locks(program: &ProgramCfg, function: &CfgFunction) -> 
             .map_or(CfgWcetStatus::Unknown, |w| w.status),
     };
 
-    let mut segments = Vec::with_capacity(2 * spans.len() + 1);
-    let mut prev_rel: Option<LockPoint> = None;
-    for (idx, span) in spans.iter().enumerate() {
-        let seg_kind = if idx == 0 {
-            SegmentKind::PreCriticalSection
-        } else {
-            SegmentKind::InterCriticalSection
-        };
-        let boundary = SegmentBoundary {
-            start: prev_rel.map_or(BoundaryStart::Entry(entry), BoundaryStart::AfterPoint),
-            end: BoundaryEnd::BeforePoint(span.acquire),
-            kind: seg_kind,
-            lock: None,
-            preemptible: None,
-        };
-        segments.push(solve_segment(&ctx, &boundary, &caveats));
-
-        let cs_boundary = SegmentBoundary {
-            start: BoundaryStart::AtPoint(span.acquire),
-            end: BoundaryEnd::ThroughPoint(span.release),
-            kind: SegmentKind::CriticalSection,
-            lock: Some(span.spec.id.clone()),
-            preemptible: span.spec.kind.default_cs_preemptible(),
-        };
-        segments.push(solve_segment(&ctx, &cs_boundary, &caveats));
-        prev_rel = Some(span.release);
-    }
-
-    let post_boundary = SegmentBoundary {
-        start: prev_rel.map_or(BoundaryStart::Entry(entry), BoundaryStart::AfterPoint),
-        end: BoundaryEnd::FunctionExits,
-        kind: SegmentKind::PostCriticalSection,
-        lock: None,
-        preemptible: None,
-    };
-    segments.push(solve_segment(&ctx, &post_boundary, &caveats));
+    let segments = build_merged_item_segments(&ctx, entry, &items, &caveats);
 
     TaskLockProfile {
         function: function.id.clone(),
         locks,
         segments,
         caveats,
+    }
+}
+
+struct LiftedCalleeSpan {
+    dist: usize,
+    call_point: LockPoint,
+    callee_profile: TaskLockProfile,
+}
+
+enum SliceItem {
+    Direct(usize, PairedLockSpan),
+    Lifted(LiftedCalleeSpan),
+}
+
+impl SliceItem {
+    fn sort_key(&self) -> (usize, u64) {
+        match self {
+            Self::Direct(dist, span) => (*dist, span.acquire.site),
+            Self::Lifted(lifted) => (lifted.dist, lifted.call_point.site),
+        }
+    }
+
+    const fn start_point(&self) -> LockPoint {
+        match self {
+            Self::Direct(_, span) => span.acquire,
+            Self::Lifted(lifted) => lifted.call_point,
+        }
+    }
+
+    const fn end_point(&self) -> LockPoint {
+        match self {
+            Self::Direct(_, span) => span.release,
+            Self::Lifted(lifted) => lifted.call_point,
+        }
+    }
+}
+
+fn collect_loop_fact_maps(program: &ProgramCfg) -> (BTreeMap<u64, u32>, BTreeMap<u64, u32>) {
+    let mut loop_bounds = BTreeMap::new();
+    let mut loop_min_bounds = BTreeMap::new();
+    if let Some(facts) = program.wcet.as_ref().and_then(|w| w.flow_facts.as_ref()) {
+        for entry in &facts.loops {
+            if entry.context.is_empty() {
+                loop_bounds
+                    .entry(entry.header.get())
+                    .and_modify(|current: &mut u32| *current = (*current).max(entry.bound))
+                    .or_insert(entry.bound);
+                if let Some(min_b) = entry.min_bound {
+                    loop_min_bounds
+                        .entry(entry.header.get())
+                        .and_modify(|current: &mut u32| *current = (*current).min(min_b))
+                        .or_insert(min_b);
+                }
+            }
+        }
+    }
+    (loop_bounds, loop_min_bounds)
+}
+
+fn is_inside_direct_span(
+    cfg: &FunctionCfg,
+    direct_spans: &[PairedLockSpan],
+    node: NodeIndex,
+    site: u64,
+) -> bool {
+    for span in direct_spans {
+        if span.acquire.node == span.release.node {
+            if node == span.acquire.node && site > span.acquire.site && site < span.release.site {
+                return true;
+            }
+            continue;
+        }
+        if node == span.acquire.node && site > span.acquire.site {
+            return true;
+        }
+        if node == span.release.node && site < span.release.site {
+            return true;
+        }
+        if node != span.acquire.node
+            && node != span.release.node
+            && is_reachable_from(cfg, span.acquire.node, node)
+            && is_reachable_from(cfg, node, span.release.node)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn collect_lifted_callee_spans(
+    program: &ProgramCfg,
+    function: &CfgFunction,
+    analysis: &CfgGraphAnalysis,
+    direct_spans: &[PairedLockSpan],
+    depth: usize,
+    visiting: &mut BTreeSet<FunctionId>,
+    caveats: &mut Vec<String>,
+) -> Vec<LiftedCalleeSpan> {
+    let mut out = Vec::new();
+    if depth >= MAX_LOCK_LIFT_DEPTH {
+        return out;
+    }
+
+    let direct_sites: BTreeSet<(NodeIndex, u64)> = direct_spans
+        .iter()
+        .flat_map(|s| {
+            [
+                (s.acquire.node, s.acquire.site),
+                (s.release.node, s.release.site),
+            ]
+        })
+        .collect();
+    let reachable: BTreeSet<BlockId> = analysis.reachable.iter().cloned().collect();
+    let loop_blocks: BTreeSet<BlockId> = analysis
+        .loops
+        .iter()
+        .flat_map(|l| l.blocks.iter().cloned())
+        .collect();
+    let distances = block_bfs_distances(&function.cfg);
+    let functions_by_id: BTreeMap<&FunctionId, &CfgFunction> =
+        program.functions.iter().map(|f| (&f.id, f)).collect();
+
+    for &node in function.cfg.blocks_by_address.values() {
+        let block = &function.cfg.graph[node];
+        if !reachable.contains(&block.id) {
+            continue;
+        }
+        let dist = distances.get(&node).copied().unwrap_or(usize::MAX);
+        for call in &block.calls {
+            if call.null_target || direct_sites.contains(&(node, call.site)) {
+                continue;
+            }
+            if call.unresolved || call.conditional || !call.candidates.is_empty() {
+                if call_targets_have_locks(program, call, &functions_by_id, depth, visiting) {
+                    caveats.push(format!(
+                        "conditional or multi-target callee lock at 0x{:x} in {} was not lifted",
+                        call.site, function.primary_name
+                    ));
+                }
+                continue;
+            }
+            let Some(target_id) = call.target_function.as_ref() else {
+                continue;
+            };
+            let Some(callee_fn) = functions_by_id.get(target_id).copied() else {
+                continue;
+            };
+            if visiting.contains(&callee_fn.id) {
+                caveats.push(format!(
+                    "recursive call to {} at 0x{:x} prevented lock lifting",
+                    callee_fn.primary_name, call.site
+                ));
+                continue;
+            }
+            visiting.insert(callee_fn.id.clone());
+            let callee_profile =
+                slice_function_by_locks_inner(program, callee_fn, depth + 1, visiting);
+            visiting.remove(&callee_fn.id);
+            if callee_profile.locks.is_empty() {
+                continue;
+            }
+            if is_inside_direct_span(&function.cfg, direct_spans, node, call.site) {
+                caveats.push(format!(
+                    "nested callee lock(s) in {} at 0x{:x} inside direct caller lock span; lock lifting skipped",
+                    callee_fn.primary_name, call.site
+                ));
+                continue;
+            }
+            if loop_blocks.contains(&block.id) {
+                caveats.push(format!(
+                    "callee {} acquires locks inside a loop at 0x{:x}; lock lifting skipped",
+                    callee_fn.primary_name, call.site
+                ));
+                continue;
+            }
+            for c in &callee_profile.caveats {
+                if !caveats.contains(c) {
+                    caveats.push(c.clone());
+                }
+            }
+            out.push(LiftedCalleeSpan {
+                dist,
+                call_point: LockPoint {
+                    node,
+                    site: call.site,
+                    end: call.site,
+                },
+                callee_profile,
+            });
+        }
+    }
+    out
+}
+
+fn call_targets_have_locks(
+    program: &ProgramCfg,
+    call: &CfgCallSite,
+    functions_by_id: &BTreeMap<&FunctionId, &CfgFunction>,
+    depth: usize,
+    visiting: &mut BTreeSet<FunctionId>,
+) -> bool {
+    let mut ids = Vec::new();
+    if let Some(id) = &call.target_function {
+        ids.push(id);
+    }
+    for cand in &call.candidates {
+        if let Some(id) = &cand.target_function {
+            ids.push(id);
+        }
+    }
+    for id in ids {
+        if let Some(callee) = functions_by_id.get(id).copied()
+            && !visiting.contains(&callee.id)
+        {
+            visiting.insert(callee.id.clone());
+            let sub = slice_function_by_locks_inner(program, callee, depth + 1, visiting);
+            visiting.remove(&callee.id);
+            if !sub.locks.is_empty() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn merge_and_validate_slice_items(
+    cfg: &FunctionCfg,
+    direct_spans: Vec<PairedLockSpan>,
+    lifted_spans: Vec<LiftedCalleeSpan>,
+    caveats: &mut Vec<String>,
+) -> Vec<SliceItem> {
+    let distances = block_bfs_distances(cfg);
+    let mut raw = Vec::with_capacity(direct_spans.len() + lifted_spans.len());
+    for span in direct_spans {
+        let dist = distances
+            .get(&span.acquire.node)
+            .copied()
+            .unwrap_or(usize::MAX);
+        raw.push(SliceItem::Direct(dist, span));
+    }
+    for lifted in lifted_spans {
+        raw.push(SliceItem::Lifted(lifted));
+    }
+    raw.sort_by_key(SliceItem::sort_key);
+
+    let mut ordered: Vec<SliceItem> = Vec::with_capacity(raw.len());
+    for item in raw {
+        if let Some(prev) = ordered.last() {
+            let prev_end = prev.end_point();
+            let next_start = item.start_point();
+            let seq_ok = is_reachable_from(cfg, prev_end.node, next_start.node)
+                && !(prev_end.node == next_start.node && next_start.site <= prev_end.site);
+            if !seq_ok {
+                caveats.push(format!(
+                    "mutually exclusive or overlapping lock span at 0x{:x}; lock item skipped",
+                    next_start.site
+                ));
+                continue;
+            }
+        }
+        ordered.push(item);
+    }
+    ordered
+}
+
+fn collect_item_lock_specs(items: &[SliceItem]) -> Vec<LockResourceSpec> {
+    let mut locks = Vec::new();
+    for item in items {
+        match item {
+            SliceItem::Direct(_, span) => locks.push(span.spec.clone()),
+            SliceItem::Lifted(lifted) => locks.extend(lifted.callee_profile.locks.iter().cloned()),
+        }
+    }
+    locks
+}
+
+fn build_merged_item_segments(
+    ctx: &SegmentSliceContext<'_>,
+    entry: NodeIndex,
+    items: &[SliceItem],
+    caveats: &[String],
+) -> Vec<TaskSegmentTiming> {
+    let mut segments = Vec::new();
+    let mut prev_rel: Option<LockPoint> = None;
+    let mut pending_post: Option<TaskSegmentTiming> = None;
+    let mut emitted_any_lock = false;
+
+    for item in items {
+        let seg_kind = if emitted_any_lock {
+            SegmentKind::InterCriticalSection
+        } else {
+            SegmentKind::PreCriticalSection
+        };
+        let gap_boundary = SegmentBoundary {
+            start: prev_rel.map_or(BoundaryStart::Entry(entry), BoundaryStart::AfterPoint),
+            end: BoundaryEnd::BeforePoint(item.start_point()),
+            kind: seg_kind,
+            lock: None,
+            preemptible: None,
+        };
+        let caller_gap = solve_segment(ctx, &gap_boundary, caveats);
+
+        match item {
+            SliceItem::Direct(_, span) => {
+                let merged_gap = match pending_post.take() {
+                    Some(post) => {
+                        combine_serial_segments(&[&post, &caller_gap], seg_kind, ctx.freq_hz)
+                    }
+                    None => caller_gap,
+                };
+                segments.push(merged_gap);
+
+                let cs_boundary = SegmentBoundary {
+                    start: BoundaryStart::AtPoint(span.acquire),
+                    end: BoundaryEnd::ThroughPoint(span.release),
+                    kind: SegmentKind::CriticalSection,
+                    lock: Some(span.spec.id.clone()),
+                    preemptible: span.spec.kind.default_cs_preemptible(),
+                };
+                segments.push(solve_segment(ctx, &cs_boundary, caveats));
+                prev_rel = Some(span.release);
+                emitted_any_lock = true;
+            }
+            SliceItem::Lifted(lifted) => {
+                let call_site_cost =
+                    call_insn_local_cost(ctx.cfg, lifted.call_point, ctx.freq_hz, caveats);
+                let callee_segs = &lifted.callee_profile.segments;
+                let pre_callee = &callee_segs[0];
+                let merged_gap = match pending_post.take() {
+                    Some(post) => combine_serial_segments(
+                        &[&post, &caller_gap, &call_site_cost, pre_callee],
+                        seg_kind,
+                        ctx.freq_hz,
+                    ),
+                    None => combine_serial_segments(
+                        &[&caller_gap, &call_site_cost, pre_callee],
+                        seg_kind,
+                        ctx.freq_hz,
+                    ),
+                };
+                segments.push(merged_gap);
+
+                let k = lifted.callee_profile.locks.len();
+                for j in 0..k {
+                    segments.push(callee_segs[2 * j + 1].clone());
+                    if j + 1 < k {
+                        segments.push(callee_segs[2 * j + 2].clone());
+                    }
+                }
+                pending_post = Some(callee_segs[2 * k].clone());
+                prev_rel = Some(lifted.call_point);
+                emitted_any_lock = true;
+            }
+        }
+    }
+
+    let tail_boundary = SegmentBoundary {
+        start: prev_rel.map_or(BoundaryStart::Entry(entry), BoundaryStart::AfterPoint),
+        end: BoundaryEnd::FunctionExits,
+        kind: SegmentKind::PostCriticalSection,
+        lock: None,
+        preemptible: None,
+    };
+    let tail_gap = solve_segment(ctx, &tail_boundary, caveats);
+    let final_post = match pending_post.take() {
+        Some(post) => combine_serial_segments(
+            &[&post, &tail_gap],
+            SegmentKind::PostCriticalSection,
+            ctx.freq_hz,
+        ),
+        None => tail_gap,
+    };
+    segments.push(final_post);
+    segments
+}
+
+fn call_insn_local_cost(
+    cfg: &FunctionCfg,
+    call_point: LockPoint,
+    freq_hz: Option<u64>,
+    caveats: &[String],
+) -> TaskSegmentTiming {
+    let block = &cfg.graph[call_point.node];
+    let mut lo = 0.0_f64;
+    let mut hi = 0.0_f64;
+    let mut found = false;
+    let mut partial = !caveats.is_empty();
+    for insn in &block.instructions {
+        if insn.address == call_point.site {
+            found = true;
+            if let Some(cycles) = insn.cycles {
+                lo += cycles.min.max(0.0);
+                hi += cycles.max.max(0.0);
+            } else {
+                partial = true;
+            }
+        }
+    }
+    if !found {
+        partial = true;
+    }
+    let status = if partial {
+        CfgWcetStatus::Partial
+    } else {
+        CfgWcetStatus::Bounded
+    };
+    TaskSegmentTiming {
+        kind: SegmentKind::InterCriticalSection,
+        lock: None,
+        preemptible: None,
+        status,
+        bcet_cycles: Some(lo),
+        wcet_cycles: Some(hi.max(lo)),
+        bcet_time_ns: time_ns(lo, freq_hz),
+        wcet_time_ns: time_ns(hi.max(lo), freq_hz),
+    }
+}
+
+fn combine_serial_segments(
+    parts: &[&TaskSegmentTiming],
+    kind: SegmentKind,
+    freq_hz: Option<u64>,
+) -> TaskSegmentTiming {
+    let mut status = CfgWcetStatus::Bounded;
+    let mut bcet_sum = 0.0_f64;
+    let mut wcet_sum = 0.0_f64;
+    let mut has_bounds = true;
+
+    for part in parts {
+        match part.status {
+            CfgWcetStatus::Unbounded => {
+                return TaskSegmentTiming {
+                    kind,
+                    lock: None,
+                    preemptible: None,
+                    status: CfgWcetStatus::Unbounded,
+                    bcet_cycles: None,
+                    wcet_cycles: None,
+                    bcet_time_ns: None,
+                    wcet_time_ns: None,
+                };
+            }
+            CfgWcetStatus::Unknown => status = CfgWcetStatus::Unknown,
+            CfgWcetStatus::Partial if status == CfgWcetStatus::Bounded => {
+                status = CfgWcetStatus::Partial;
+            }
+            _ => {}
+        }
+        if let (Some(lo), Some(hi)) = (part.bcet_cycles, part.wcet_cycles) {
+            bcet_sum += lo.max(0.0);
+            wcet_sum += hi.max(lo.max(0.0));
+        } else {
+            has_bounds = false;
+        }
+    }
+
+    if !has_bounds {
+        return TaskSegmentTiming {
+            kind,
+            lock: None,
+            preemptible: None,
+            status,
+            bcet_cycles: None,
+            wcet_cycles: None,
+            bcet_time_ns: None,
+            wcet_time_ns: None,
+        };
+    }
+
+    TaskSegmentTiming {
+        kind,
+        lock: None,
+        preemptible: None,
+        status,
+        bcet_cycles: Some(bcet_sum),
+        wcet_cycles: Some(wcet_sum.max(bcet_sum)),
+        bcet_time_ns: time_ns(bcet_sum, freq_hz),
+        wcet_time_ns: time_ns(wcet_sum.max(bcet_sum), freq_hz),
     }
 }
 
@@ -1751,6 +2183,278 @@ mod tests {
                 }],
             ),
             Vec::new()
+        );
+    }
+
+    fn make_fn_with_blocks(
+        id: &str,
+        name: &str,
+        addr: u64,
+        blocks: Vec<CfgBlockDraft>,
+        edges: Vec<CfgEdgeDraft>,
+        wcet_cycles: f64,
+    ) -> CfgFunction {
+        let mut cfg = FunctionCfg::build(blocks, edges, Some(addr));
+        cfg.entry = cfg.blocks_by_address.get(&addr).copied();
+        CfgFunction {
+            id: FunctionId::new(id),
+            primary_name: name.to_owned(),
+            demangled_name: None,
+            symbols: Vec::new(),
+            language: Language::Rust,
+            kind: FunctionKind::Normal,
+            address: addr,
+            size: 0x40,
+            section: ".text".to_owned(),
+            source: None,
+            inline_frames: Vec::new(),
+            noreturn: None,
+            cfg,
+            wcet: Some(CfgFunctionWcet {
+                status: CfgWcetStatus::Bounded,
+                cycles: Some(wcet_cycles),
+                bcet_cycles: Some(wcet_cycles),
+                time_ns: None,
+                bcet_time_ns: None,
+                path: Vec::new(),
+                reason: None,
+                unresolved_calls: 0,
+                external_calls: 0,
+                ipet: None,
+            }),
+        }
+    }
+
+    fn call_site(site: u64, target_addr: u64, target_id: &str) -> crate::cfg::CfgCallSite {
+        crate::cfg::CfgCallSite {
+            site,
+            target: Some(target_addr),
+            target_function: Some(FunctionId::new(target_id)),
+            direct: true,
+            tail: false,
+            conditional: false,
+            heuristic: false,
+            unresolved: false,
+            null_target: false,
+            noreturn: false,
+            candidates: Vec::new(),
+        }
+    }
+
+    fn cs_lock_pair(fn_id: &str, acq_site: u64, rel_site: u64) -> Vec<CfgLockEvent> {
+        vec![
+            CfgLockEvent {
+                function: FunctionId::new(fn_id),
+                ..lock_event(
+                    acq_site,
+                    "rust-critical-section",
+                    "critical_section::acquire",
+                    LockKind::Other,
+                    LockOperation::Acquire,
+                )
+            },
+            CfgLockEvent {
+                function: FunctionId::new(fn_id),
+                ..lock_event(
+                    rel_site,
+                    "rust-critical-section",
+                    "critical_section::release",
+                    LockKind::Other,
+                    LockOperation::Release,
+                )
+            },
+        ]
+    }
+
+    fn linear_caller_fn(
+        id: &str,
+        name: &str,
+        base: u64,
+        pre: f64,
+        target: (u64, &str),
+        post: f64,
+        total_wcet: f64,
+    ) -> CfgFunction {
+        let mut mid = single_insn_block(base + 4, CfgTerminator::Call, 1.0);
+        mid.calls.push(call_site(base + 4, target.0, target.1));
+        make_fn_with_blocks(
+            id,
+            name,
+            base,
+            vec![
+                single_insn_block(base, CfgTerminator::Fallthrough, pre),
+                mid,
+                single_insn_block(base + 8, CfgTerminator::Return, post),
+            ],
+            vec![
+                edge(base, base + 4, CfgEdgeKind::Fallthrough),
+                edge(base + 4, base + 8, CfgEdgeKind::Fallthrough),
+            ],
+            total_wcet,
+        )
+    }
+
+    #[test]
+    fn lifts_interprocedural_locks_two_levels_and_shares_resource_id_without_double_counting() {
+        let helper_leaf = make_fn_with_blocks(
+            "fn:leaf",
+            "app::ring_push",
+            0x3000,
+            vec![
+                single_insn_block(0x3000, CfgTerminator::Fallthrough, 2.0),
+                single_insn_block(0x3004, CfgTerminator::Fallthrough, 1.0),
+                single_insn_block(0x3008, CfgTerminator::Fallthrough, 4.0),
+                single_insn_block(0x300c, CfgTerminator::Fallthrough, 1.0),
+                single_insn_block(0x3010, CfgTerminator::Return, 3.0),
+            ],
+            vec![
+                edge(0x3000, 0x3004, CfgEdgeKind::Fallthrough),
+                edge(0x3004, 0x3008, CfgEdgeKind::Fallthrough),
+                edge(0x3008, 0x300c, CfgEdgeKind::Fallthrough),
+                edge(0x300c, 0x3010, CfgEdgeKind::Fallthrough),
+            ],
+            11.0,
+        );
+        let helper_mid = linear_caller_fn(
+            "fn:mid",
+            "app::mid_wrapper",
+            0x2000,
+            5.0,
+            (0x3000, "fn:leaf"),
+            7.0,
+            24.0,
+        );
+        let task_producer = linear_caller_fn(
+            "fn:producer",
+            "app::task_producer",
+            0x1000,
+            3.0,
+            (0x2000, "fn:mid"),
+            4.0,
+            32.0,
+        );
+        let task_consumer = linear_caller_fn(
+            "fn:consumer",
+            "app::task_consumer",
+            0x4000,
+            6.0,
+            (0x3000, "fn:leaf"),
+            8.0,
+            26.0,
+        );
+
+        let mut program =
+            ProgramCfg::new(vec![task_producer, task_consumer, helper_mid, helper_leaf]);
+        program.locks = cs_lock_pair("fn:leaf", 0x3004, 0x300c);
+
+        let prod_fn = program
+            .functions
+            .iter()
+            .find(|f| f.id.as_str() == "fn:producer")
+            .unwrap();
+        let cons_fn = program
+            .functions
+            .iter()
+            .find(|f| f.id.as_str() == "fn:consumer")
+            .unwrap();
+        let prod_slice = slice_function_by_locks(&program, prod_fn);
+        let cons_slice = slice_function_by_locks(&program, cons_fn);
+        assert_eq!(prod_slice.locks.len(), 1);
+        assert_eq!(cons_slice.locks.len(), 1);
+        assert_eq!(prod_slice.locks[0].id, cons_slice.locks[0].id);
+
+        assert_eq!(prod_slice.segments.len(), 3);
+        assert_eq!(prod_slice.segments[0].wcet_cycles, Some(12.0));
+        assert_eq!(prod_slice.segments[1].kind, SegmentKind::CriticalSection);
+        assert_eq!(prod_slice.segments[1].preemptible, Some(false));
+        assert_eq!(prod_slice.segments[1].wcet_cycles, Some(6.0));
+        assert_eq!(prod_slice.segments[2].wcet_cycles, Some(14.0));
+    }
+
+    #[test]
+    fn skips_lifted_callee_locks_in_loops_and_mutually_exclusive_branches_with_caveats() {
+        let leaf = make_fn_with_blocks(
+            "fn:leaf",
+            "app::lock_helper",
+            0x3000,
+            vec![
+                single_insn_block(0x3000, CfgTerminator::Fallthrough, 1.0),
+                single_insn_block(0x3004, CfgTerminator::Return, 1.0),
+            ],
+            vec![edge(0x3000, 0x3004, CfgEdgeKind::Fallthrough)],
+            2.0,
+        );
+        let mut loop_call = single_insn_block(0x1004, CfgTerminator::Branch, 1.0);
+        loop_call.calls.push(call_site(0x1004, 0x3000, "fn:leaf"));
+        let loop_caller = make_fn_with_blocks(
+            "fn:loop_caller",
+            "app::loop_caller",
+            0x1000,
+            vec![
+                single_insn_block(0x1000, CfgTerminator::Fallthrough, 1.0),
+                loop_call,
+                single_insn_block(0x1008, CfgTerminator::Return, 2.0),
+            ],
+            vec![
+                edge(0x1000, 0x1004, CfgEdgeKind::Fallthrough),
+                edge(0x1004, 0x1004, CfgEdgeKind::Branch),
+                edge(0x1004, 0x1008, CfgEdgeKind::Fallthrough),
+            ],
+            10.0,
+        );
+
+        let mut left_arm = single_insn_block(0x5004, CfgTerminator::Call, 1.0);
+        left_arm.calls.push(call_site(0x5004, 0x3000, "fn:leaf"));
+        let mut right_arm = single_insn_block(0x5008, CfgTerminator::Call, 1.0);
+        right_arm.calls.push(call_site(0x5008, 0x3000, "fn:leaf"));
+        let branch_caller = make_fn_with_blocks(
+            "fn:branch_caller",
+            "app::branch_caller",
+            0x5000,
+            vec![
+                single_insn_block(0x5000, CfgTerminator::Branch, 1.0),
+                left_arm,
+                right_arm,
+                single_insn_block(0x500c, CfgTerminator::Return, 2.0),
+            ],
+            vec![
+                edge(0x5000, 0x5004, CfgEdgeKind::Fallthrough),
+                edge(0x5000, 0x5008, CfgEdgeKind::Branch),
+                edge(0x5004, 0x500c, CfgEdgeKind::Jump),
+                edge(0x5008, 0x500c, CfgEdgeKind::Fallthrough),
+            ],
+            6.0,
+        );
+
+        let mut program = ProgramCfg::new(vec![loop_caller, branch_caller, leaf]);
+        program.locks = cs_lock_pair("fn:leaf", 0x3000, 0x3004);
+
+        let loop_profile = slice_function_by_locks(&program, &program.functions[0]);
+        assert_eq!(loop_profile.locks, Vec::new());
+        assert_eq!(loop_profile.segments.len(), 1);
+        assert!(
+            loop_profile
+                .caveats
+                .iter()
+                .any(|c| c.contains("inside a loop")),
+            "expected loop caveat, got {:?}",
+            loop_profile.caveats
+        );
+
+        let branch_fn = program
+            .functions
+            .iter()
+            .find(|f| f.id.as_str() == "fn:branch_caller")
+            .unwrap();
+        let branch_profile = slice_function_by_locks(&program, branch_fn);
+        assert_eq!(branch_profile.locks.len(), 1);
+        assert!(
+            branch_profile
+                .caveats
+                .iter()
+                .any(|c| c.contains("mutually exclusive")),
+            "expected mutually exclusive branch caveat, got {:?}",
+            branch_profile.caveats
         );
     }
 }
