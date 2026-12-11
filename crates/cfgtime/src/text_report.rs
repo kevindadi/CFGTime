@@ -646,9 +646,19 @@ fn render_async_poll(out: &mut String, info: Option<&CfgAsyncPollInfo>) -> bool 
             } else {
                 "step"
             };
+            let disc_tag = step
+                .discriminant
+                .map_or_else(String::new, |d| format!(" disc={d}"));
+            let cycle_tag = if step.has_cycle { " [cyclic-ipet]" } else { "" };
             let bounds = match (step.bcet_cycles, step.wcet_cycles) {
                 (Some(lo), Some(hi)) => format!(" [{lo:.1}, {hi:.1}] cyc"),
                 _ => String::new(),
+            };
+            let next = if step.next_steps.is_empty() {
+                String::new()
+            } else {
+                let ids: Vec<String> = step.next_steps.iter().map(u32::to_string).collect();
+                format!(" -> [{}]", ids.join(", "))
             };
             let calls = if step.callees.is_empty() {
                 String::new()
@@ -657,7 +667,7 @@ fn render_async_poll(out: &mut String, info: Option<&CfgAsyncPollInfo>) -> bool 
             };
             let _ = writeln!(
                 out,
-                "      #{} {role} {} ({} block(s)){bounds}{calls}",
+                "      #{} {role}{disc_tag} {} ({} block(s)){cycle_tag}{bounds}{next}{calls}",
                 step.step_index, step.entry_block, step.blocks
             );
         }

@@ -1259,12 +1259,30 @@ pub struct CfgStackUsageInfo {
     pub caveats: Vec<String>,
 }
 
+/// One recovered state-transition edge between two async `poll` steps.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CfgAsyncPollTransition {
+    /// Source active step index (`CfgAsyncPollStep::step_index`).
+    pub from_step: u32,
+    /// Target active step index (`CfgAsyncPollStep::step_index`).
+    pub to_step: u32,
+    /// Target state discriminant written by `from_step`, if recovered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to_discriminant: Option<u64>,
+    /// True when this transition closes a cycle in the recovered state graph.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_back_edge: bool,
+}
+
 /// One discriminant-selected poll step in a Rust `async fn` / Embassy `Future::poll`
 /// state machine.
 #[derive(Clone, Debug, Serialize)]
 pub struct CfgAsyncPollStep {
     /// Zero-based state-arm index ordered by arm entry address.
     pub step_index: u32,
+    /// Recovered state discriminant entering this arm, if known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub discriminant: Option<u64>,
     /// Basic block entering this state arm.
     pub entry_block: BlockId,
     /// Entry address of `entry_block`.
@@ -1276,10 +1294,19 @@ pub struct CfgAsyncPollStep {
     /// Normalized callee function names invoked within this state arm.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub callees: Vec<String>,
-    /// Acyclic step lower-bound cycles (including dispatch prefix), if finite.
+    /// Next state discriminant values written inside this arm.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub next_discriminants: Vec<u64>,
+    /// Target active step indices matching `next_discriminants`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub next_steps: Vec<u32>,
+    /// True when the step subgraph contains a loop solved by bounded IPET.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub has_cycle: bool,
+    /// Step lower-bound cycles (including dispatch prefix), if finite.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bcet_cycles: Option<f64>,
-    /// Acyclic step upper-bound cycles (including dispatch prefix), if finite.
+    /// Step upper-bound cycles (including dispatch prefix), if finite.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wcet_cycles: Option<f64>,
 }
@@ -1301,6 +1328,9 @@ pub struct CfgAsyncPollFunction {
     pub discriminant_offset: Option<i64>,
     /// Decomposed state arms (`0..N`).
     pub steps: Vec<CfgAsyncPollStep>,
+    /// Recovered inter-step state-machine transitions.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub transitions: Vec<CfgAsyncPollTransition>,
 }
 
 /// Program-level async `poll` state-machine step decomposition summary.

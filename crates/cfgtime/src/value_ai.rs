@@ -827,7 +827,7 @@ const fn mask_for_bits(bits: u8) -> u64 {
 
 #[must_use]
 #[allow(clippy::cast_possible_truncation)]
-fn sp_register(arch: ArchKind) -> RegId {
+pub(crate) fn sp_register(arch: ArchKind) -> RegId {
     match arch {
         ArchKind::X86_64 => RegId(x86::X86Reg::X86_REG_RSP as u16),
         ArchKind::Aarch64 => RegId(arm64::Arm64Reg::ARM64_REG_SP as u16),
@@ -837,7 +837,7 @@ fn sp_register(arch: ArchKind) -> RegId {
 
 #[must_use]
 #[allow(clippy::cast_possible_truncation)]
-fn zero_register(arch: ArchKind) -> Option<RegId> {
+pub(crate) fn zero_register(arch: ArchKind) -> Option<RegId> {
     match arch {
         ArchKind::Riscv32 | ArchKind::Riscv64 => {
             Some(RegId(riscv::RiscVReg::RISCV_REG_ZERO as u16))
@@ -855,7 +855,7 @@ fn arch_bits(arch: ArchKind) -> u8 {
     }
 }
 
-fn is_preserved_across_call(arch: ArchKind, norm_reg: RegId) -> bool {
+pub(crate) fn is_preserved_across_call(arch: ArchKind, norm_reg: RegId) -> bool {
     let raw = u32::from(norm_reg.0);
     match arch {
         ArchKind::X86_64 => matches!(
@@ -894,7 +894,7 @@ fn is_preserved_across_call(arch: ArchKind, norm_reg: RegId) -> bool {
     }
 }
 
-fn parse_aarch64_sp_writeback(mnemonic: &str, operands: &str) -> Option<(i64, bool)> {
+pub(crate) fn parse_aarch64_sp_writeback(mnemonic: &str, operands: &str) -> Option<(i64, bool)> {
     let lower = operands.to_ascii_lowercase();
     let is_sp_mem = lower.contains("[sp,") || lower.contains("[sp]");
     if !is_sp_mem

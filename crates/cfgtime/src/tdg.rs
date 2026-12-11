@@ -836,22 +836,9 @@ fn try_build_async_step_nodes(
         nodes.push(Value::Object(obj));
     }
 
-    let mut edges = Vec::with_capacity(active_steps.len().saturating_sub(1));
-    for idx in 0..active_steps.len().saturating_sub(1) {
-        let has_timer = active_steps[idx].callees.iter().any(|callee| {
-            let lower = callee.to_ascii_lowercase();
-            lower.contains("timer::after") || lower.contains("embassy_time")
-        });
-        let label = if has_timer { "[1, 1]" } else { "1" };
-        edges.push((
-            step_ids[idx].clone(),
-            step_ids[idx + 1].clone(),
-            label.to_owned(),
-        ));
-    }
+    let (edges, first_id, last_id) =
+        build_async_step_edges_and_endpoints(poll_fn, &active_steps, &step_ids);
 
-    let first_id = step_ids[0].clone();
-    let last_id = step_ids[step_ids.len() - 1].clone();
     Some(Ok(ExpandedAsyncTask {
         step_ids,
         first_id,
@@ -859,6 +846,111 @@ fn try_build_async_step_nodes(
         nodes,
         edges,
     }))
+}
+
+fn build_async_step_edges_and_endpoints(
+    poll_fn: &crate::cfg::CfgAsyncPollFunction,
+    active_steps: &[&crate::cfg::CfgAsyncPollStep],
+    step_ids: &[String],
+) -> (Vec<(String, String, String)>, String, String) {
+    let mut id_by_step: BTreeMap<u32, String> = BTreeMap::new();
+    let mut step_by_idx: BTreeMap<u32, &crate::cfg::CfgAsyncPollStep> = BTreeMap::new();
+    for (step, step_id) in active_steps.iter().zip(step_ids.iter()) {
+        id_by_step.insert(step.step_index, step_id.clone());
+        step_by_idx.insert(step.step_index, step);
+    }
+
+    let mut edges: Vec<(String, String, String)> = Vec::new();
+    let mut adj: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    let mut in_deg: BTreeMap<u32, usize> = active_steps.iter().map(|s| (s.step_index, 0)).collect();
+    let mut out_deg: BTreeMap<u32, usize> =
+        active_steps.iter().map(|s| (s.step_index, 0)).collect();
+
+    for tr in &poll_fn.transitions {
+        if tr.is_back_edge || tr.from_step == tr.to_step {
+            continue;
+        }
+        let (Some(src_id), Some(dst_id)) =
+            (id_by_step.get(&tr.from_step), id_by_step.get(&tr.to_step))
+        else {
+            continue;
+        };
+        if adj
+            .get(&tr.from_step)
+            .is_some_and(|targets| targets.contains(&tr.to_step))
+            || step_reachable(&adj, tr.to_step, tr.from_step)
+        {
+            continue;
+        }
+        adj.entry(tr.from_step).or_default().push(tr.to_step);
+        *out_deg.entry(tr.from_step).or_insert(0) += 1;
+        *in_deg.entry(tr.to_step).or_insert(0) += 1;
+        let has_timer = step_by_idx[&tr.from_step].callees.iter().any(|callee| {
+            let lower = callee.to_ascii_lowercase();
+            lower.contains("timer::after") || lower.contains("embassy_time")
+        });
+        let label = if has_timer { "[1, 1]" } else { "1" };
+        edges.push((src_id.clone(), dst_id.clone(), label.to_owned()));
+    }
+
+    if edges.is_empty() {
+        for idx in 0..active_steps.len().saturating_sub(1) {
+            let has_timer = active_steps[idx].callees.iter().any(|callee| {
+                let lower = callee.to_ascii_lowercase();
+                lower.contains("timer::after") || lower.contains("embassy_time")
+            });
+            let label = if has_timer { "[1, 1]" } else { "1" };
+            edges.push((
+                step_ids[idx].clone(),
+                step_ids[idx + 1].clone(),
+                label.to_owned(),
+            ));
+        }
+        return (
+            edges,
+            step_ids[0].clone(),
+            step_ids[step_ids.len() - 1].clone(),
+        );
+    }
+
+    let first_step = active_steps
+        .iter()
+        .copied()
+        .filter(|s| in_deg.get(&s.step_index).copied().unwrap_or(0) == 0)
+        .min_by_key(|s| (u8::from(s.discriminant != Some(0)), s.step_index))
+        .unwrap_or(active_steps[0]);
+    let last_step = active_steps
+        .iter()
+        .copied()
+        .filter(|s| out_deg.get(&s.step_index).copied().unwrap_or(0) == 0)
+        .max_by_key(|s| s.step_index)
+        .unwrap_or(active_steps[active_steps.len() - 1]);
+    (
+        edges,
+        id_by_step[&first_step.step_index].clone(),
+        id_by_step[&last_step.step_index].clone(),
+    )
+}
+
+fn step_reachable(adj: &BTreeMap<u32, Vec<u32>>, start: u32, goal: u32) -> bool {
+    if start == goal {
+        return true;
+    }
+    let mut seen = BTreeSet::from([start]);
+    let mut queue = std::collections::VecDeque::from([start]);
+    while let Some(node) = queue.pop_front() {
+        if let Some(nexts) = adj.get(&node) {
+            for &n in nexts {
+                if n == goal {
+                    return true;
+                }
+                if seen.insert(n) {
+                    queue.push_back(n);
+                }
+            }
+        }
+    }
+    false
 }
 
 fn append_spawn_precedence_edges(
