@@ -19,7 +19,7 @@ use petgraph::visit::{EdgeRef, IntoEdgeReferences};
 
 use crate::arch::{
     DecodedInsn, IndirectTarget, MemoryAccessKind, MemoryWriteSource, ValueSource,
-    argument_register, normalize_register,
+    argument_register, normalize_register, x86_64_subreg_parent_and_width,
 };
 use crate::cfg::{
     CfgAsyncPollFunction, CfgAsyncPollInfo, CfgAsyncPollStep, CfgAsyncPollTransition, CfgEdgeKind,
@@ -258,6 +258,118 @@ fn find_dispatch_block(cfg: &FunctionCfg, entry: NodeIndex) -> Option<(Vec<NodeI
     None
 }
 
+#[allow(clippy::cast_possible_truncation)]
+fn parse_riscv_reg_operand(operands: &str) -> Option<RegId> {
+    use capstone::arch::riscv::RiscVReg;
+    let tok = operands.split(',').next()?.trim().to_ascii_lowercase();
+    let id = match tok.as_str() {
+        "zero" | "x0" => RiscVReg::RISCV_REG_ZERO,
+        "ra" | "x1" => RiscVReg::RISCV_REG_RA,
+        "sp" | "x2" => RiscVReg::RISCV_REG_SP,
+        "gp" | "x3" => RiscVReg::RISCV_REG_GP,
+        "tp" | "x4" => RiscVReg::RISCV_REG_TP,
+        "t0" | "x5" => RiscVReg::RISCV_REG_T0,
+        "t1" | "x6" => RiscVReg::RISCV_REG_T1,
+        "t2" | "x7" => RiscVReg::RISCV_REG_T2,
+        "s0" | "fp" | "x8" => RiscVReg::RISCV_REG_S0,
+        "s1" | "x9" => RiscVReg::RISCV_REG_S1,
+        "a0" | "x10" => RiscVReg::RISCV_REG_A0,
+        "a1" | "x11" => RiscVReg::RISCV_REG_A1,
+        "a2" | "x12" => RiscVReg::RISCV_REG_A2,
+        "a3" | "x13" => RiscVReg::RISCV_REG_A3,
+        "a4" | "x14" => RiscVReg::RISCV_REG_A4,
+        "a5" | "x15" => RiscVReg::RISCV_REG_A5,
+        "a6" | "x16" => RiscVReg::RISCV_REG_A6,
+        "a7" | "x17" => RiscVReg::RISCV_REG_A7,
+        "s2" | "x18" => RiscVReg::RISCV_REG_S2,
+        "s3" | "x19" => RiscVReg::RISCV_REG_S3,
+        "s4" | "x20" => RiscVReg::RISCV_REG_S4,
+        "s5" | "x21" => RiscVReg::RISCV_REG_S5,
+        "s6" | "x22" => RiscVReg::RISCV_REG_S6,
+        "s7" | "x23" => RiscVReg::RISCV_REG_S7,
+        "s8" | "x24" => RiscVReg::RISCV_REG_S8,
+        "s9" | "x25" => RiscVReg::RISCV_REG_S9,
+        "s10" | "x26" => RiscVReg::RISCV_REG_S10,
+        "s11" | "x27" => RiscVReg::RISCV_REG_S11,
+        "t3" | "x28" => RiscVReg::RISCV_REG_T3,
+        "t4" | "x29" => RiscVReg::RISCV_REG_T4,
+        "t5" | "x30" => RiscVReg::RISCV_REG_T5,
+        "t6" | "x31" => RiscVReg::RISCV_REG_T6,
+        _ => return None,
+    };
+    Some(RegId(id as u16))
+}
+
+fn normalize_async_reg(arch: ArchKind, reg: RegId) -> RegId {
+    if arch == ArchKind::X86_64
+        && let Some((parent, _)) = x86_64_subreg_parent_and_width(reg)
+    {
+        return parent;
+    }
+    normalize_register(arch, reg)
+}
+
+#[allow(clippy::cast_possible_truncation)]
+fn parse_aarch64_reg_operand(operands: &str) -> Option<RegId> {
+    use capstone::arch::arm64::Arm64Reg;
+    let tok = operands.split(',').next()?.trim().to_ascii_lowercase();
+    let id = match tok.as_str() {
+        "x0" | "w0" => Arm64Reg::ARM64_REG_X0,
+        "x1" | "w1" => Arm64Reg::ARM64_REG_X1,
+        "x2" | "w2" => Arm64Reg::ARM64_REG_X2,
+        "x3" | "w3" => Arm64Reg::ARM64_REG_X3,
+        "x4" | "w4" => Arm64Reg::ARM64_REG_X4,
+        "x5" | "w5" => Arm64Reg::ARM64_REG_X5,
+        "x6" | "w6" => Arm64Reg::ARM64_REG_X6,
+        "x7" | "w7" => Arm64Reg::ARM64_REG_X7,
+        "x8" | "w8" => Arm64Reg::ARM64_REG_X8,
+        "x9" | "w9" => Arm64Reg::ARM64_REG_X9,
+        "x10" | "w10" => Arm64Reg::ARM64_REG_X10,
+        "x11" | "w11" => Arm64Reg::ARM64_REG_X11,
+        "x12" | "w12" => Arm64Reg::ARM64_REG_X12,
+        "x13" | "w13" => Arm64Reg::ARM64_REG_X13,
+        "x14" | "w14" => Arm64Reg::ARM64_REG_X14,
+        "x15" | "w15" => Arm64Reg::ARM64_REG_X15,
+        "x16" | "w16" => Arm64Reg::ARM64_REG_X16,
+        "x17" | "w17" => Arm64Reg::ARM64_REG_X17,
+        "x18" | "w18" => Arm64Reg::ARM64_REG_X18,
+        "x19" | "w19" => Arm64Reg::ARM64_REG_X19,
+        "x20" | "w20" => Arm64Reg::ARM64_REG_X20,
+        "x21" | "w21" => Arm64Reg::ARM64_REG_X21,
+        "x22" | "w22" => Arm64Reg::ARM64_REG_X22,
+        "x23" | "w23" => Arm64Reg::ARM64_REG_X23,
+        "x24" | "w24" => Arm64Reg::ARM64_REG_X24,
+        "x25" | "w25" => Arm64Reg::ARM64_REG_X25,
+        "x26" | "w26" => Arm64Reg::ARM64_REG_X26,
+        "x27" | "w27" => Arm64Reg::ARM64_REG_X27,
+        "x28" | "w28" => Arm64Reg::ARM64_REG_X28,
+        "x29" | "w29" | "fp" => Arm64Reg::ARM64_REG_X29,
+        "x30" | "w30" | "lr" => Arm64Reg::ARM64_REG_X30,
+        "xzr" | "wzr" => Arm64Reg::ARM64_REG_XZR,
+        _ => return None,
+    };
+    Some(RegId(id as u16))
+}
+
+fn load_dest_register(arch: ArchKind, dec: &DecodedInsn) -> Option<RegId> {
+    dec.value
+        .map(|eff| normalize_async_reg(arch, eff.dest))
+        .or_else(|| {
+            dec.regs_write
+                .first()
+                .map(|r| normalize_async_reg(arch, *r))
+        })
+        .or_else(|| match arch {
+            ArchKind::Riscv32 | ArchKind::Riscv64 => {
+                parse_riscv_reg_operand(&dec.operands).map(|r| normalize_async_reg(arch, r))
+            }
+            ArchKind::Aarch64 => {
+                parse_aarch64_reg_operand(&dec.operands).map(|r| normalize_async_reg(arch, r))
+            }
+            ArchKind::X86_64 => None,
+        })
+}
+
 #[derive(Clone, Copy)]
 struct DiscriminantLoad {
     disc_offset: i64,
@@ -293,10 +405,7 @@ fn locate_discriminant_load(
                     && let SymVal::SelfPtr(off) = state.reg(arch, base)
                     && let Some(disc_off) = off.checked_add(access.disp)
                 {
-                    let dest_reg = dec
-                        .value
-                        .map(|eff| normalize_register(arch, eff.dest))
-                        .or_else(|| dec.regs_write.first().map(|r| normalize_register(arch, *r)));
+                    let dest_reg = load_dest_register(arch, dec);
                     return Some(DiscriminantLoad {
                         disc_offset: disc_off,
                         load_addr: dec.address,
@@ -323,13 +432,9 @@ fn locate_discriminant_load(
                     )
                 });
                 if is_self_reg {
-                    let dest_reg = insn_map.get(&cfg_insn.address).and_then(|dec| {
-                        dec.value
-                            .map(|eff| normalize_register(arch, eff.dest))
-                            .or_else(|| {
-                                dec.regs_write.first().map(|r| normalize_register(arch, *r))
-                            })
-                    });
+                    let dest_reg = insn_map
+                        .get(&cfg_insn.address)
+                        .and_then(|dec| load_dest_register(arch, dec));
                     return Some(DiscriminantLoad {
                         disc_offset: access.disp,
                         load_addr: cfg_insn.address,
@@ -389,7 +494,7 @@ fn resolve_block_jump_table(
     match target {
         IndirectTarget::IndexedMemory { index, .. } => {
             let targets = origin::resolve_jump_table(image, decoded, last_addr, target)?;
-            Some((Some(normalize_register(image.arch, index)), targets))
+            Some((Some(normalize_async_reg(image.arch, index)), targets))
         }
         IndirectTarget::Register(reg) => {
             let targets = origin::resolve_offset_jump_table(image, decoded, last_addr, reg)
@@ -489,21 +594,21 @@ struct DecisionEnv {
 
 impl DecisionEnv {
     fn set_const(&mut self, arch: ArchKind, reg: RegId, val: u64) {
-        let norm = normalize_register(arch, reg).0;
+        let norm = normalize_async_reg(arch, reg).0;
         self.reg_const.insert(norm, val);
         self.reg_disc_offset.remove(&norm);
         self.reg_stack.remove(&norm);
     }
 
     fn set_disc(&mut self, arch: ArchKind, reg: RegId, offset: i64) {
-        let norm = normalize_register(arch, reg).0;
+        let norm = normalize_async_reg(arch, reg).0;
         self.reg_disc_offset.insert(norm, offset);
         self.reg_const.remove(&norm);
         self.reg_stack.remove(&norm);
     }
 
     fn clear_reg(&mut self, arch: ArchKind, reg: RegId) {
-        let norm = normalize_register(arch, reg).0;
+        let norm = normalize_async_reg(arch, reg).0;
         self.reg_disc_offset.remove(&norm);
         self.reg_const.remove(&norm);
         self.reg_stack.remove(&norm);
@@ -511,13 +616,13 @@ impl DecisionEnv {
 
     fn disc_of(&self, arch: ArchKind, reg: RegId) -> Option<i64> {
         self.reg_disc_offset
-            .get(&normalize_register(arch, reg).0)
+            .get(&normalize_async_reg(arch, reg).0)
             .copied()
     }
 
     fn const_of(&self, arch: ArchKind, reg: RegId) -> Option<u64> {
         self.reg_const
-            .get(&normalize_register(arch, reg).0)
+            .get(&normalize_async_reg(arch, reg).0)
             .copied()
     }
 }
@@ -552,7 +657,7 @@ fn step_decision_insn(
 
     // Track stack spills / reloads for `-O0` decision chains.
     if let Some(write) = dec.memory_write
-        && let Some(&sp_off) = env.reg_stack.get(&normalize_register(arch, write.base).0)
+        && let Some(&sp_off) = env.reg_stack.get(&normalize_async_reg(arch, write.base).0)
         && let Some(slot) = sp_off.checked_add(write.disp)
     {
         if let MemoryWriteSource::Register(src) = write.source {
@@ -585,13 +690,14 @@ fn step_decision_insn(
         apply_decision_value_effect(arch, eff, env);
     }
 
-    if arch == ArchKind::X86_64 && dec.mnemonic.starts_with("xor") {
+    if dec.value.is_none() && arch == ArchKind::X86_64 && dec.mnemonic.starts_with("xor") {
         let parts: Vec<&str> = dec.operands.split(',').map(str::trim).collect();
+        let flags_id = capstone::arch::x86::X86Reg::X86_REG_EFLAGS;
         if parts.len() == 2
             && parts[0] == parts[1]
-            && let Some(dest) = dec.regs_write.first()
+            && let Some(&dest) = dec.regs_write.iter().find(|r| u32::from(r.0) != flags_id)
         {
-            env.set_const(arch, *dest, 0);
+            env.set_const(arch, dest, 0);
         }
     }
 
@@ -646,14 +752,14 @@ fn refine_branch_envs(
     let mut taken = env.clone();
     let mut fall = env.clone();
     let lower = dec.mnemonic.to_ascii_lowercase();
-    let zero_reg = zero_register(arch).map(|r| normalize_register(arch, r));
+    let zero_reg = zero_register(arch).map(|r| normalize_async_reg(arch, r));
 
     if matches!(arch, ArchKind::Riscv32 | ArchKind::Riscv64) {
         let m = lower.strip_prefix("c.").unwrap_or(&lower);
         let cmp = match dec.branch_registers {
             Some((lhs, rhs)) => match (env.disc_of(arch, lhs), env.disc_of(arch, rhs)) {
                 (Some(offset), None) => {
-                    let rhs_imm = if Some(normalize_register(arch, rhs)) == zero_reg {
+                    let rhs_imm = if Some(normalize_async_reg(arch, rhs)) == zero_reg {
                         Some(0)
                     } else {
                         env.const_of(arch, rhs)
@@ -661,7 +767,7 @@ fn refine_branch_envs(
                     rhs_imm.map(|imm| CmpTarget::DiscVsImm { offset, imm })
                 }
                 (None, Some(offset)) => {
-                    let lhs_imm = if Some(normalize_register(arch, lhs)) == zero_reg {
+                    let lhs_imm = if Some(normalize_async_reg(arch, lhs)) == zero_reg {
                         Some(0)
                     } else {
                         env.const_of(arch, lhs)
@@ -670,10 +776,9 @@ fn refine_branch_envs(
                 }
                 _ => None,
             },
-            None => dec
-                .regs_read
-                .first()
-                .and_then(|&r| env.disc_of(arch, r))
+            None => parse_riscv_reg_operand(&dec.operands)
+                .or_else(|| dec.regs_read.first().copied())
+                .and_then(|r| env.disc_of(arch, r))
                 .map(|offset| CmpTarget::DiscVsImm { offset, imm: 0 }),
         };
         if let Some(cmp) = cmp {
@@ -683,7 +788,8 @@ fn refine_branch_envs(
     }
 
     if arch == ArchKind::Aarch64 && matches!(lower.as_str(), "cbz" | "cbnz") {
-        if let Some(&reg) = dec.regs_read.first()
+        if let Some(reg) =
+            parse_aarch64_reg_operand(&dec.operands).or_else(|| dec.regs_read.first().copied())
             && let Some(offset) = env.disc_of(arch, reg)
         {
             let cmp = CmpTarget::DiscVsImm { offset, imm: 0 };
@@ -803,7 +909,7 @@ fn recover_arm_discriminants(
         .collect();
 
     let mut init_env = DecisionEnv::default();
-    let sp_norm = normalize_register(arch, sp_register(arch)).0;
+    let sp_norm = normalize_async_reg(arch, sp_register(arch)).0;
     init_env.reg_stack.insert(sp_norm, 0);
     for &node in prefix_nodes {
         for cfg_insn in &cfg.graph[node].instructions {
@@ -936,17 +1042,22 @@ impl SymState {
     }
 
     fn reg(&self, arch: ArchKind, reg: RegId) -> SymVal {
-        let norm = normalize_register(arch, reg).0;
+        if zero_register(arch)
+            .is_some_and(|zero| normalize_async_reg(arch, reg) == normalize_async_reg(arch, zero))
+        {
+            return SymVal::single_const(0);
+        }
+        let norm = normalize_async_reg(arch, reg).0;
         self.regs.get(&norm).cloned().unwrap_or(SymVal::Unknown)
     }
 
     fn set_reg(&mut self, arch: ArchKind, reg: RegId, val: SymVal) {
         if zero_register(arch)
-            .is_some_and(|zero| normalize_register(arch, reg) == normalize_register(arch, zero))
+            .is_some_and(|zero| normalize_async_reg(arch, reg) == normalize_async_reg(arch, zero))
         {
             return;
         }
-        let norm = normalize_register(arch, reg).0;
+        let norm = normalize_async_reg(arch, reg).0;
         if val == SymVal::Unknown {
             self.regs.remove(&norm);
         } else {
@@ -1005,8 +1116,8 @@ fn apply_decision_value_effect(
                 env.set_disc(arch, eff.dest, off);
             } else if let Some(val) = env.const_of(arch, src) {
                 env.set_const(arch, eff.dest, val);
-            } else if let Some(&sp_off) = env.reg_stack.get(&normalize_register(arch, src).0) {
-                let norm = normalize_register(arch, eff.dest).0;
+            } else if let Some(&sp_off) = env.reg_stack.get(&normalize_async_reg(arch, src).0) {
+                let norm = normalize_async_reg(arch, eff.dest).0;
                 env.clear_reg(arch, eff.dest);
                 env.reg_stack.insert(norm, sp_off);
             } else {
@@ -1020,10 +1131,10 @@ fn apply_decision_value_effect(
                 env.set_disc(arch, eff.dest, next_off);
             } else if let Some(val) = env.const_of(arch, base) {
                 env.set_const(arch, eff.dest, val.wrapping_add_signed(imm));
-            } else if let Some(&sp_off) = env.reg_stack.get(&normalize_register(arch, base).0)
+            } else if let Some(&sp_off) = env.reg_stack.get(&normalize_async_reg(arch, base).0)
                 && let Some(next_sp) = sp_off.checked_add(imm)
             {
-                let norm = normalize_register(arch, eff.dest).0;
+                let norm = normalize_async_reg(arch, eff.dest).0;
                 env.clear_reg(arch, eff.dest);
                 env.reg_stack.insert(norm, next_sp);
             } else {
@@ -1052,7 +1163,7 @@ fn apply_decision_value_effect(
             }
         }
         ValueSource::LoadFromRegister { base, disp } => {
-            if let Some(&sp_off) = env.reg_stack.get(&normalize_register(arch, base).0)
+            if let Some(&sp_off) = env.reg_stack.get(&normalize_async_reg(arch, base).0)
                 && let Some(slot) = sp_off.checked_add(disp)
                 && let Some(&off) = env.stack_disc_offset.get(&slot)
             {
@@ -1090,9 +1201,9 @@ fn step_sym_state(
         return;
     }
     if arch == ArchKind::X86_64 && dec.mnemonic.starts_with("pop") {
-        let sp_norm = normalize_register(arch, sp_register(arch));
+        let sp_norm = normalize_async_reg(arch, sp_register(arch));
         for &written in &dec.regs_write {
-            if normalize_register(arch, written) != sp_norm {
+            if normalize_async_reg(arch, written) != sp_norm {
                 state.set_reg(arch, written, SymVal::Unknown);
             }
         }
@@ -1144,18 +1255,19 @@ fn step_sym_state(
             },
             _ => SymVal::Unknown,
         };
-        eff_dest = Some(normalize_register(arch, eff.dest));
+        eff_dest = Some(normalize_async_reg(arch, eff.dest));
         state.set_reg(arch, eff.dest, val);
     }
 
-    if arch == ArchKind::X86_64 && dec.mnemonic.starts_with("xor") {
+    if dec.value.is_none() && arch == ArchKind::X86_64 && dec.mnemonic.starts_with("xor") {
         let parts: Vec<&str> = dec.operands.split(',').map(str::trim).collect();
+        let flags_id = capstone::arch::x86::X86Reg::X86_REG_EFLAGS;
         if parts.len() == 2
             && parts[0] == parts[1]
-            && let Some(dest) = dec.regs_write.first()
+            && let Some(&dest) = dec.regs_write.iter().find(|r| u32::from(r.0) != flags_id)
         {
-            eff_dest = Some(normalize_register(arch, *dest));
-            state.set_reg(arch, *dest, SymVal::single_const(0));
+            eff_dest = Some(normalize_async_reg(arch, dest));
+            state.set_reg(arch, dest, SymVal::single_const(0));
         }
     }
 
@@ -1166,9 +1278,9 @@ fn step_sym_state(
         pre_sp_done = true;
     }
 
-    let sp_norm = normalize_register(arch, sp_register(arch));
+    let sp_norm = normalize_async_reg(arch, sp_register(arch));
     for &written in &dec.regs_write {
-        let norm = normalize_register(arch, written);
+        let norm = normalize_async_reg(arch, written);
         if Some(norm) == eff_dest || (pre_sp_done && norm == sp_norm) {
             continue;
         }

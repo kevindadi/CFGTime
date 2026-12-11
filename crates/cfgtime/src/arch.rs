@@ -709,6 +709,10 @@ fn aarch64_register(register: RegId) -> RegId {
             arm64::Arm64Reg::ARM64_REG_W30 as u16,
             arm64::Arm64Reg::ARM64_REG_X30 as u16,
         ),
+        (
+            arm64::Arm64Reg::ARM64_REG_WZR as u16,
+            arm64::Arm64Reg::ARM64_REG_XZR as u16,
+        ),
     ];
     MAPPING
         .iter()
@@ -2098,7 +2102,7 @@ fn x86_64_register(register: RegId) -> RegId {
 }
 
 #[allow(clippy::cast_possible_truncation)]
-fn x86_64_subreg_parent_and_width(register: RegId) -> Option<(RegId, u8)> {
+pub(crate) fn x86_64_subreg_parent_and_width(register: RegId) -> Option<(RegId, u8)> {
     let reg = x86_64_register(register);
     let mapping = [
         (x86::X86Reg::X86_REG_AL, x86::X86Reg::X86_REG_RAX, 8),
