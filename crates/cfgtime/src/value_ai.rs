@@ -1564,7 +1564,7 @@ fn discover_stack_top(image: &Image, board: Option<&BoardProfile>) -> Option<u64
         profile
             .data_memory_regions()
             .iter()
-            .filter(|region| region.kind_name() == "ram")
+            .filter(|region| matches!(region.kind_name(), "ram" | "tcm"))
             .filter_map(crate::board_profile::MemoryRegion::end)
             .max()
             .map(|end| end & !0xf_u64)
@@ -2117,7 +2117,7 @@ pub(crate) fn analyze_and_resolve_memory(
             profile
                 .data_memory_regions()
                 .iter()
-                .filter(|r| r.kind_name() == "ram")
+                .filter(|r| matches!(r.kind_name(), "ram" | "tcm"))
                 .collect()
         })
         .unwrap_or_default();

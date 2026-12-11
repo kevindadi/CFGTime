@@ -589,6 +589,7 @@ struct BoardClock {
 enum MemoryKind {
     Flash,
     Ram,
+    Tcm,
     Peripheral,
     #[default]
     Other,
@@ -599,6 +600,7 @@ impl MemoryKind {
         match self {
             Self::Flash => "flash",
             Self::Ram => "ram",
+            Self::Tcm => "tcm",
             Self::Peripheral => "peripheral",
             Self::Other => "other",
         }
@@ -629,6 +631,9 @@ pub(crate) struct MemoryRegion {
     cacheable: Option<bool>,
     #[serde(default)]
     mmio: bool,
+    #[serde(default)]
+    #[allow(dead_code)]
+    private: bool,
 }
 
 impl MemoryRegion {
@@ -675,9 +680,16 @@ impl MemoryRegion {
         self.mmio || self.kind == MemoryKind::Peripheral
     }
 
+    /// Returns whether this memory region represents core-private memory (e.g. TCM).
+    #[allow(dead_code)]
+    pub(crate) fn is_private(&self) -> bool {
+        self.private || self.kind == MemoryKind::Tcm
+    }
+
     /// Returns whether accesses to this memory region are cacheable in D-Cache.
     pub(crate) fn is_cacheable(&self) -> bool {
-        self.cacheable.unwrap_or_else(|| !self.is_mmio())
+        self.cacheable
+            .unwrap_or_else(|| !self.is_mmio() && self.kind != MemoryKind::Tcm)
     }
 
     fn fetch_cycles(&self, size: u8) -> u32 {
@@ -704,6 +716,17 @@ pub(crate) fn is_address_cacheable(regions: &[MemoryRegion], address: u64, width
         }
     }
     true
+}
+
+/// Returns whether `[address, address + width)` lies completely within a
+/// configured core-private memory region (such as ITCM/DTCM).
+#[allow(dead_code)]
+#[must_use]
+pub(crate) fn is_address_private(regions: &[MemoryRegion], address: u64, width: u32) -> bool {
+    let last = address.saturating_add(u64::from(width.max(1)).saturating_sub(1));
+    regions
+        .iter()
+        .any(|region| region.is_private() && region.contains(address) && region.contains(last))
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -740,9 +763,21 @@ impl InstructionCostOverride {
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-enum CacheReplacement {
+pub(crate) enum CacheReplacement {
     #[default]
     Lru,
+    Plru,
+    Fifo,
+}
+
+impl CacheReplacement {
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Lru => "lru",
+            Self::Plru => "plru",
+            Self::Fifo => "fifo",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -767,7 +802,7 @@ pub(crate) struct InstructionCacheProfile {
     #[serde(default = "default_max_cache_states")]
     max_states: usize,
     #[serde(default)]
-    analysis: CacheAnalysisMode,
+    analysis: Option<CacheAnalysisMode>,
 }
 
 impl InstructionCacheProfile {
@@ -783,10 +818,13 @@ impl InstructionCacheProfile {
         self.ways
     }
 
+    #[allow(dead_code)]
+    pub(crate) fn replacement(&self) -> CacheReplacement {
+        self.replacement
+    }
+
     pub(crate) fn replacement_name(&self) -> &'static str {
-        match self.replacement {
-            CacheReplacement::Lru => "lru",
-        }
+        self.replacement.name()
     }
 
     pub(crate) fn miss_penalty(&self) -> u32 {
@@ -806,7 +844,10 @@ impl InstructionCacheProfile {
     }
 
     pub(crate) fn analysis_mode(&self) -> CacheAnalysisMode {
-        self.analysis
+        self.analysis.unwrap_or(match self.replacement {
+            CacheReplacement::Lru => CacheAnalysisMode::Concrete,
+            CacheReplacement::Plru | CacheReplacement::Fifo => CacheAnalysisMode::Abstract,
+        })
     }
 }
 
@@ -826,7 +867,7 @@ pub(crate) struct DataCacheProfile {
     #[serde(default = "default_max_cache_states")]
     max_states: usize,
     #[serde(default)]
-    analysis: CacheAnalysisMode,
+    analysis: Option<CacheAnalysisMode>,
 }
 
 impl DataCacheProfile {
@@ -842,10 +883,13 @@ impl DataCacheProfile {
         self.ways
     }
 
+    #[allow(dead_code)]
+    pub(crate) fn replacement(&self) -> CacheReplacement {
+        self.replacement
+    }
+
     pub(crate) fn replacement_name(&self) -> &'static str {
-        match self.replacement {
-            CacheReplacement::Lru => "lru",
-        }
+        self.replacement.name()
     }
 
     pub(crate) fn miss_penalty(&self) -> u32 {
@@ -869,7 +913,10 @@ impl DataCacheProfile {
     }
 
     pub(crate) fn analysis_mode(&self) -> CacheAnalysisMode {
-        self.analysis
+        self.analysis.unwrap_or(match self.replacement {
+            CacheReplacement::Lru => CacheAnalysisMode::Concrete,
+            CacheReplacement::Plru | CacheReplacement::Fifo => CacheAnalysisMode::Abstract,
+        })
     }
 }
 
@@ -1871,6 +1918,20 @@ impl BoardProfile {
                 "board profile instruction_cache.max_states must be positive".to_owned(),
             ));
         }
+        if cache.replacement == CacheReplacement::Plru && !cache.ways.is_power_of_two() {
+            return Err(Error::Config(
+                "board profile instruction_cache tree-PLRU replacement requires ways to be a power of two"
+                    .to_owned(),
+            ));
+        }
+        if cache.replacement != CacheReplacement::Lru
+            && cache.analysis == Some(CacheAnalysisMode::Concrete)
+        {
+            return Err(Error::Config(
+                "board profile instruction_cache plru/fifo replacement requires analysis = \"abstract\""
+                    .to_owned(),
+            ));
+        }
         Ok(())
     }
 
@@ -1912,6 +1973,20 @@ impl BoardProfile {
         if cache.max_states == 0 {
             return Err(Error::Config(
                 "board profile data_cache.max_states must be positive".to_owned(),
+            ));
+        }
+        if cache.replacement == CacheReplacement::Plru && !cache.ways.is_power_of_two() {
+            return Err(Error::Config(
+                "board profile data_cache tree-PLRU replacement requires ways to be a power of two"
+                    .to_owned(),
+            ));
+        }
+        if cache.replacement != CacheReplacement::Lru
+            && cache.analysis == Some(CacheAnalysisMode::Concrete)
+        {
+            return Err(Error::Config(
+                "board profile data_cache plru/fifo replacement requires analysis = \"abstract\""
+                    .to_owned(),
             ));
         }
         Ok(())
@@ -3278,6 +3353,58 @@ occupancy = 1
         assert!(BoardProfile::parse_toml(&zero_ways).is_err());
         let zero_penalty = valid.replace("miss_penalty = 12", "miss_penalty = 0");
         assert!(BoardProfile::parse_toml(&zero_penalty).is_err());
+    }
+
+    #[test]
+    fn validates_plru_fifo_policies_and_private_tcm_regions() {
+        let base = VALID.replace("schema_version = 1", "schema_version = 2");
+        let plru = format!(
+            "{base}\n[instruction_cache]\nsize = 4096\nline_bytes = 32\nways = 4\nreplacement = \"plru\"\nmiss_penalty = 10\n"
+        );
+        let profile = BoardProfile::parse_toml(&plru).expect("valid PLRU profile");
+        let ic = profile.instruction_cache().expect("icache");
+        assert_eq!(ic.replacement_name(), "plru");
+        assert_eq!(ic.analysis_mode(), super::CacheAnalysisMode::Abstract);
+
+        let non_pow2_plru = plru
+            .replace("ways = 4", "ways = 3")
+            .replace("size = 4096", "size = 3072");
+        assert!(BoardProfile::parse_toml(&non_pow2_plru).is_err());
+
+        let concrete_plru = format!("{plru}analysis = \"concrete\"\n");
+        assert!(BoardProfile::parse_toml(&concrete_plru).is_err());
+
+        let fifo = format!(
+            "{base}\n[data_cache]\nsize = 4096\nline_bytes = 32\nways = 3\nreplacement = \"fifo\"\nmiss_penalty = 8\n"
+        );
+        assert!(BoardProfile::parse_toml(&format!("{fifo}size = 3072\n")).is_err());
+        let valid_fifo = format!(
+            "{base}\n[data_cache]\nsize = 3072\nline_bytes = 32\nways = 3\nreplacement = \"fifo\"\nmiss_penalty = 8\n"
+        );
+        let fifo_prof = BoardProfile::parse_toml(&valid_fifo).expect("valid FIFO profile");
+        let dc = fifo_prof.data_cache().expect("dcache");
+        assert_eq!(dc.replacement_name(), "fifo");
+        assert_eq!(dc.analysis_mode(), super::CacheAnalysisMode::Abstract);
+
+        let concrete_fifo = format!("{valid_fifo}analysis = \"concrete\"\n");
+        assert!(BoardProfile::parse_toml(&concrete_fifo).is_err());
+
+        let tcm_toml = format!(
+            "{base}\n[[memory]]\nname = \"dtcm\"\nstart = 0x40000000\nsize = 0x4000\nkind = \"tcm\"\n[[memory]]\nname = \"priv_sram\"\nstart = 0x40010000\nsize = 0x4000\nkind = \"ram\"\nprivate = true\n"
+        );
+        let tcm_prof = BoardProfile::parse_toml(&tcm_toml).expect("valid TCM profile");
+        let regions = tcm_prof.data_memory_regions();
+        let dtcm = regions.iter().find(|r| r.name() == "dtcm").expect("dtcm");
+        let priv_sram = regions
+            .iter()
+            .find(|r| r.name() == "priv_sram")
+            .expect("priv_sram");
+        assert!(dtcm.is_private());
+        assert!(!dtcm.is_cacheable());
+        assert!(priv_sram.is_private());
+        assert!(priv_sram.is_cacheable());
+        assert!(super::is_address_private(regions, 0x4000_0000, 4));
+        assert!(!super::is_address_private(regions, 0x4000_3ffe, 4));
     }
 
     #[test]
